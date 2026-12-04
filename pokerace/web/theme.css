@@ -1,0 +1,237 @@
+/* PokéRace: the look the three pages share (/, /joueur, /admin) and what race.js and wheel.js
+   build on them. Quiet surfaces and one Poké Ball red; the colour goes to the games' own things:
+   the HP bars, the status badges, the wheel, the Town Map. Each page keeps its layout in its own
+   <style>, after this file. Icons: Lucide (ISC licence), drawn as masks in the text's colour. */
+@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Pixelify+Sans:wght@400;500&display=swap");
+
+:root {
+  color-scheme: light dark;
+  --font: "Figtree", system-ui, sans-serif;
+  --pixel: "Pixelify Sans", ui-monospace, monospace; /* the games' figures: clocks, levels, HP */
+  --bg: #f6f3ec; --card: #fffdf8; --raised: #efe9df;
+  --ink: #1f1b16; --ink-2: #5e554a; --muted: #776e62;
+  --line: rgba(31, 27, 22, .1); --line-strong: rgba(31, 27, 22, .2);
+  --accent: #d6381c; --accent-hover: #bf2f15; --accent-ink: #b52d14;
+  --ok: #2b8540; --bad: #c4282a; --gold: #a77a00;
+  --ball: #222; /* the Poké Ball's band and ring, the same in both themes */
+  --hp-high: #2fbf55; --hp-mid: #f2b100; --hp-low: #e8412c; --hp-track: #e2dcd0; --hp-frame: #2d2a26;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --float: 0 8px 24px rgba(31, 27, 22, .1);
+  --i-flag: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z'/%3E%3Cline x1='4' x2='4' y1='22' y2='15'/%3E%3C/svg%3E");
+  --i-skull: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='12' r='1'/%3E%3Ccircle cx='15' cy='12' r='1'/%3E%3Cpath d='M8 20v2h8v-2'/%3E%3Cpath d='m12.5 17-.5-1-.5 1h1z'/%3E%3Cpath d='M16 20a2 2 0 0 0 1.56-3.25 8 8 0 1 0-11.12 0A2 2 0 0 0 8 20'/%3E%3C/svg%3E");
+  --i-eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+  --i-eye-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.88 9.88a3 3 0 1 0 4.24 4.24'/%3E%3Cpath d='M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68'/%3E%3Cpath d='M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61'/%3E%3Cline x1='2' x2='22' y1='2' y2='22'/%3E%3C/svg%3E");
+  --i-swords: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='14.5 17.5 3 6 3 3 6 3 17.5 14.5'/%3E%3Cline x1='13' x2='19' y1='19' y2='13'/%3E%3Cline x1='16' x2='20' y1='16' y2='20'/%3E%3Cline x1='19' x2='21' y1='21' y2='19'/%3E%3Cpolyline points='14.5 6.5 18 3 21 3 21 6 17.5 9.5'/%3E%3Cline x1='5' x2='9' y1='14' y2='18'/%3E%3Cline x1='7' x2='4' y1='17' y2='20'/%3E%3Cline x1='3' x2='5' y1='19' y2='21'/%3E%3C/svg%3E");
+  --i-trophy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9H4.5a2.5 2.5 0 0 1 0-5H6'/%3E%3Cpath d='M18 9h1.5a2.5 2.5 0 0 0 0-5H18'/%3E%3Cpath d='M4 22h16'/%3E%3Cpath d='M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22'/%3E%3Cpath d='M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22'/%3E%3Cpath d='M18 2H6v7a6 6 0 0 0 12 0V2Z'/%3E%3C/svg%3E");
+  --i-dices: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='12' height='12' x='2' y='10' rx='2' ry='2'/%3E%3Cpath d='m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6'/%3E%3Cpath d='M6 18h.01'/%3E%3Cpath d='M10 14h.01'/%3E%3Cpath d='M15 6h.01'/%3E%3Cpath d='M18 9h.01'/%3E%3C/svg%3E");
+  --i-gamepad: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='6' x2='10' y1='11' y2='11'/%3E%3Cline x1='8' x2='8' y1='9' y2='13'/%3E%3Cline x1='15' x2='15.01' y1='12' y2='12'/%3E%3Cline x1='18' x2='18.01' y1='10' y2='10'/%3E%3Cpath d='M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z'/%3E%3C/svg%3E");
+  --i-volume: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='11 5 6 9 2 9 2 15 6 15 11 19 11 5'/%3E%3Cpath d='M15.54 8.46a5 5 0 0 1 0 7.07'/%3E%3Cpath d='M19.07 4.93a10 10 0 0 1 0 14.14'/%3E%3C/svg%3E");
+  --i-volume-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='11 5 6 9 2 9 2 15 6 15 11 19 11 5'/%3E%3Cline x1='22' x2='16' y1='9' y2='15'/%3E%3Cline x1='16' x2='22' y1='9' y2='15'/%3E%3C/svg%3E");
+  --i-link: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
+  --i-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b8b91' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); /* the lists' arrow: grey, read on both themes */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141415; --card: #1b1b1d; --raised: #242426;
+    --ink: #ededed; --ink-2: #a9a9ae; --muted: #8b8b91;
+    --line: rgba(237, 237, 237, .09); --line-strong: rgba(237, 237, 237, .17);
+    --accent-ink: #ff7d66; --ok: #4cc38a; --bad: #ff6b6b; --gold: #e3b74e;
+    --hp-track: #3a3a3d; --hp-frame: #0c0c0d;
+    --float: 0 12px 32px rgba(0, 0, 0, .45);
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; } /* (what a room's games cannot do: hidden over any display) */
+body { margin: 0; padding: 32px 24px 64px; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+@media (max-width: 600px) { body { padding: 24px 16px 48px; } }
+h1 { display: flex; align-items: center; gap: 12px; margin: 0 0 4px; font-size: 26px; line-height: 1.2; font-weight: 600; }
+/* The mark: a flat Poké Ball before each page's title. */
+h1::before { content: ""; flex: none; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ball);
+  background: radial-gradient(circle, #fff 0 3px, var(--ball) 3px 5.5px, transparent 5.5px),
+              linear-gradient(var(--accent) 0 45%, var(--ball) 45% 55%, #fff 55%); }
+h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.3; font-weight: 600; }
+h3 { margin: 0 0 8px; font-size: 15px; line-height: 1.3; font-weight: 600; }
+.sub { margin: 0 0 24px; color: var(--ink-2); }
+.muted, .state { color: var(--ink-2); }
+a { color: var(--accent-ink); text-underline-offset: 2px; }
+code { padding: 1px 4px; border-radius: 4px; background: var(--raised); font: 13px ui-monospace, Consolas, monospace; }
+b, strong { font-weight: 600; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; } /* (the race's buttons) */
+.card, .room { margin-bottom: 16px; padding: 20px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); }
+
+/* Controls */
+input, select, textarea, button { font: inherit; color: inherit; }
+label { display: block; margin-bottom: 4px; color: var(--ink-2); font-size: 13px; }
+label:has(> input[type=checkbox]) { display: flex; gap: 8px; align-items: baseline; color: var(--ink); font-size: 14px; margin-bottom: 8px; }
+input:not([type=checkbox]):not([type=radio]), select { height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--card);
+  transition: border-color .15s var(--ease); }
+input:not([type=checkbox]):not([type=radio]):hover, select:hover { border-color: var(--muted); }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
+select { appearance: none; padding-right: 36px; cursor: pointer; }
+select { background: var(--card) no-repeat right 12px center / 16px; background-image: var(--chevron); }
+table input:not([type=checkbox]):not([type=radio]), table select { height: 32px; padding: 0 8px; }
+button { min-height: 40px; padding: 8px 16px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink);
+  font-weight: 500; line-height: 22px; cursor: pointer; transition: background-color .15s var(--ease), border-color .15s var(--ease), transform .12s var(--ease); }
+button:hover { background: var(--raised); }
+button:active { transform: scale(.98); }
+button:disabled { opacity: .45; cursor: default; transform: none; background: var(--card); }
+button.main { border-color: transparent; background: var(--accent); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); }
+button.main:hover { background: var(--accent-hover); }
+table button { min-height: 32px; padding: 4px 12px; }
+button.info { width: 22px; min-height: 22px; height: 22px; margin-right: 8px; padding: 0; border-radius: 50%; font: 600 12px/20px var(--font); color: var(--accent-ink); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+summary { cursor: pointer; color: var(--ink-2); font-weight: 500; }
+summary:hover { color: var(--ink); }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.sound { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 12px; font-size: 13px; }
+.sound::before { content: ""; width: 16px; height: 16px; background: currentColor; -webkit-mask: var(--i-volume-off) center / contain no-repeat; mask: var(--i-volume-off) center / contain no-repeat; }
+.sound[data-on="1"]::before { -webkit-mask-image: var(--i-volume); mask-image: var(--i-volume); }
+
+/* Icons: <span class="ic" style="--i: var(--i-flag)">, in the colour of their text. */
+.ic { display: inline-block; flex: none; width: 16px; height: 16px; vertical-align: -3px; background: currentColor;
+  -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
+
+/* The menu between the pages, and the games to choose from */
+.menus { display: grid; gap: 12px; justify-items: start; margin: 0 0 32px; }
+nav.pages { display: inline-flex; gap: 2px; padding: 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--raised); }
+nav.pages a { padding: 0 16px; border-radius: 8px; color: var(--ink-2); font-size: 14px; font-weight: 500; line-height: 32px; text-decoration: none;
+  transition: color .15s var(--ease), background-color .15s var(--ease); }
+nav.pages a:hover { color: var(--ink); }
+nav.pages a[aria-current] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 0 0 1px var(--line); }
+nav.games { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--muted); font-size: 13px; }
+nav.games span { margin-right: 4px; }
+nav.games a { padding: 0 12px; border-radius: 8px; color: var(--ink-2); line-height: 28px; text-decoration: none; transition: color .15s var(--ease), background-color .15s var(--ease); }
+nav.games a:hover { background: var(--raised); color: var(--ink); }
+nav.games a[aria-current] { background: var(--raised); color: var(--ink); font-weight: 500; box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+/* One line of news: the episode's event, a duel, the winner, a game's view. One quiet surface; the
+   icon says which. */
+.event-line, .duel-line, .finish-line, .menus p.view { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 0 0 12px;
+  padding: 12px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--raised); font-weight: 500; }
+.event-line::before, .duel-line::before, .finish-line::before, .menus p.view::before { content: ""; flex: none; align-self: center; width: 18px; height: 18px;
+  background: var(--icon-colour, currentColor); -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
+.event-line { --i: var(--i-dices); --icon-colour: var(--accent-ink); }
+.event-list { flex: 0 0 100%; display: grid; gap: 2px; margin: 4px 0 0; font-weight: 400; }
+.event-list dt { font-weight: 600; margin-top: 6px; }
+.event-list dd { margin: 0; color: var(--ink-2); }
+/* The organiser's list of what is under way, each with its Retirer button. */
+.ongoing { display: grid; gap: 6px; margin: -4px 0 12px; }
+.ongoing .row { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 6px 12px; border-radius: 10px; background: var(--raised); }
+/* The organiser's rare Pokemon of a game, each with its icon and a button to take it out. */
+.rare-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.rare-list .rare { display: inline-flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border-radius: 999px; background: var(--raised); }
+.rare-list .rare button { padding: 2px 8px; border-radius: 999px; line-height: 1.2; }
+.duel-line { --i: var(--i-swords); --icon-colour: var(--bad); }
+.finish-line { --i: var(--i-trophy); --icon-colour: var(--gold); border-color: color-mix(in srgb, var(--gold) 35%, transparent); background: color-mix(in srgb, var(--gold) 9%, var(--card)); }
+.menus p.view { --i: var(--i-gamepad); margin: 0; font-weight: 400; }
+.menus p.view a { font-weight: 500; white-space: nowrap; }
+.game-note { position: fixed; right: 16px; bottom: 16px; z-index: 10; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; max-width: min(420px, calc(100vw - 32px));
+  padding: 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink); box-shadow: var(--float);
+  animation: rise .3s var(--ease); }
+.game-note span { flex: 1 1 100%; }
+.game-note a { padding: 0 16px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 500; line-height: 36px; text-decoration: none; }
+.game-note a:hover { background: var(--accent-hover); }
+.game-note button { min-height: 36px; padding: 0 16px; border-radius: 8px; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* The games' HP bar: a dark frame, its "PV" tab, green, then yellow, then red. Also the episode's time. */
+.hp { position: relative; height: 10px; margin-left: 22px; border: 2px solid var(--hp-frame); border-radius: 6px; background: var(--hp-track); }
+.hp::before { content: "PV"; position: absolute; top: -2px; right: calc(100% + 2px); width: 22px; height: 10px; border-radius: 5px 0 0 5px;
+  background: var(--hp-frame); color: #f6b93b; font: 9px/10px var(--pixel); text-align: center; }
+.hp i { display: block; height: 100%; border-radius: 3px; background: var(--hp-high); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .35); }
+.hp i.mid { background: var(--hp-mid); }
+.hp i.low { background: var(--hp-low); }
+.hp.time { height: 12px; margin: 8px 0 16px; border-radius: 7px; }
+.hp.time::before { content: none; }
+.hp.time i { border-radius: 4px; }
+
+/* The players' teams, as the games' party screen */
+.teams { display: grid; gap: 16px; margin-top: 16px; }
+.team { display: flex; flex-wrap: wrap; gap: 8px; }
+.team-who { flex: 0 0 100%; font-size: 14px; font-weight: 600; }
+.mon { display: grid; gap: 4px; width: 160px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--raised); font-size: 13px; line-height: 1.3; }
+.mon-top, .mon-foot { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; }
+.mon-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; }
+.mon-icon { flex: none; align-self: center; width: 32px; height: 32px; margin: -8px -6px -8px -8px; image-rendering: pixelated; }
+.mon .lv, .mon .hpnum { color: var(--ink-2); font: 14px/16px var(--pixel); white-space: nowrap; }
+.mon-foot { min-height: 16px; }
+.mon .hpnum { margin-left: auto; }
+.mon.ko { opacity: .55; }
+.mon.dead { opacity: .5; filter: grayscale(1); }
+.mon.dead b { text-decoration: line-through; }
+/* A status, in the games' badge colours */
+.st { padding: 0 4px; border-radius: 4px; background: #77777d; color: #fff; font: 11px/16px var(--pixel); }
+.st[data-st="PSN"] { background: #9a3f9e; } .st[data-st="TOX"] { background: #74307a; }
+.st[data-st="BRL"] { background: #cf5223; } .st[data-st="GEL"] { background: #2f86b8; }
+.st[data-st="PAR"] { background: #a67d00; } .st[data-st="K.O."] { background: #c4282a; }
+.st[data-st="MORT"] { background: var(--ink); color: var(--card); }
+
+/* A place in the ranking: gold, silver, bronze */
+.place { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--raised); color: var(--ink-2); font-size: 13px; font-weight: 500; }
+.place[data-place="1"] { background: #f2c94c; color: #3d2c00; }
+.place[data-place="2"] { background: #d3d7dc; color: #2b2f33; }
+.place[data-place="3"] { background: #e2a571; color: #3b2210; }
+
+/* The room's log */
+.log { max-height: 200px; margin: 16px 0 0; padding: 0; overflow-y: auto; list-style: none; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 13px; }
+.log li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.log li:last-child { border-bottom: none; }
+.log li.event, .log li.wheel, .log li.recap { color: var(--ink); }
+.log li.rule, .log li.finish { color: var(--ink); font-weight: 500; }
+.log li small.about { display: block; padding-left: 12px; color: var(--muted); font-weight: 400; }
+.log .when { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+canvas.map { display: block; width: 100%; border-radius: 12px; background: var(--raised); }
+/* (Above the map, map.js: its zoom, and the regions of a pair with two.) */
+.map-zoom { display: flex; gap: 4px; justify-content: flex-end; margin: 0 0 6px; }
+.map-zoom button { width: 36px; min-height: 32px; height: 32px; padding: 0; font-size: 18px; line-height: 1; }
+.region-switch { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
+.region-switch button { min-height: 32px; padding: 4px 12px; }
+/* (What the tiles' colours on the map mean: the organiser's page.) */
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; color: var(--ink-2); font-size: 13px; }
+.legend i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; border-radius: 50%; border: 2px solid; }
+
+/* The wheel (wheel.js) */
+.wheel-pair { margin-top: 16px; padding: 16px; border-radius: 12px; background: var(--raised); }
+.wheel-title { margin-bottom: 8px; font-weight: 600; }
+.wheel-hint { margin: -4px 0 8px; color: var(--ink-2); font-size: 13px; }
+.wheels { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
+.wheel-col { flex: 1 1 280px; max-width: 420px; border-radius: 8px; text-align: center; }
+.wheels.many .wheel-col { flex-basis: 200px; max-width: 320px; }
+.wheels.many .wheel-result { font-size: clamp(15px, 1.8vw, 19px); }
+.wheel-col.turning { cursor: pointer; }
+.wheel-col:focus-visible { outline-offset: 4px; }
+.wheel-who { margin-bottom: 4px; font-weight: 600; }
+.wheel-canvas { display: block; width: 100%; aspect-ratio: 1; }
+.wheel-result { min-height: 1.4em; margin-top: 8px; font: 500 clamp(18px, 2.6vw, 26px)/1.2 var(--pixel); }
+.wheel-result.bonus, .announce-line.bonus { color: var(--ok); }
+.wheel-result.malus, .announce-line.malus { color: var(--bad); }
+.wheel-info { display: block; margin-top: 4px; color: var(--ink-2); font: 400 14px/1.4 var(--font); }
+.wheel-announce { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; align-content: center; gap: 16px;
+  padding: 16px; overflow-y: auto; background: rgba(12, 11, 10, .64); cursor: pointer; }
+.wheel-announce[hidden] { display: none; }
+.announce-cards { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; max-width: min(96vw, 1400px); }
+.wheel-announce.many .announce-card { flex: 1 1 260px; max-width: 440px; padding: 20px 24px; }
+.wheel-announce.many .announce-what { font-size: clamp(24px, 3.6vw, 44px); }
+.announce-card { max-width: min(92vw, 960px); padding: clamp(20px, 4vw, 48px) clamp(24px, 5vw, 64px); border-radius: 20px; border: 1px solid var(--line);
+  background: var(--card); color: var(--ink); text-align: center; box-shadow: 0 24px 64px rgba(0, 0, 0, .4); animation: announce-in .4s var(--ease); }
+.announce-who { color: var(--ink-2); font-size: clamp(16px, 2.4vw, 24px); font-weight: 500; }
+.announce-line { margin-top: clamp(12px, 2.5vw, 24px); }
+.announce-kind { display: block; font-size: clamp(14px, 2vw, 20px); font-weight: 600; }
+.announce-what { display: block; font: 500 clamp(32px, 7vw, 76px)/1.05 var(--pixel); overflow-wrap: anywhere; }
+.announce-hint { color: #d8d4cc; font-size: 13px; }
+.announce-info { margin-top: 16px; font-size: clamp(16px, 2.4vw, 22px); line-height: 1.4; }
+@keyframes announce-in { from { opacity: 0; transform: translateY(12px) scale(.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .announce-card, .game-note { animation: none; } }
+
+/* A wheel slot's details (driver.js) */
+.driver-popover.slot-popover { max-width: 420px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); box-shadow: var(--float); }
+.driver-popover.slot-popover .driver-popover-title { font: 600 16px/1.3 var(--font); }
+.driver-popover.slot-popover .driver-popover-description { color: var(--ink); font: 14px/1.5 var(--font); }
+.driver-popover.slot-popover .driver-popover-description ul { margin: 4px 0 8px; padding-left: 20px; }
+.driver-popover.slot-popover .driver-popover-description p { margin: 0 0 8px; }
+.driver-popover.slot-popover .driver-popover-close-btn { color: var(--muted); }
+.driver-popover.slot-popover .driver-popover-arrow { border-color: var(--card); }

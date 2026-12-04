@@ -3,6 +3,7 @@
 // headless screenshots show the same thing.
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -50,6 +51,42 @@ struct Canvas
         for (int yy = y0; yy < y1; yy++)
             for (int xx = x0; xx < x1; xx++)
                 px[(size_t)yy * w + xx] = argb;
+    }
+
+    // An image (ARGB, alpha 0 see-through) with its top left at (x, y), `scale` canvas pixels a
+    // texel (the nearest texel each), all in `tint` instead of its own colours when that is not 0
+    // (for an outline round it); `flip`: mirrored, left to right; `upsideDown`: top to bottom (with
+    // `flip`, turned round).
+    void Image(float x, float y, float scale, const uint32_t* img, int iw, int ih, uint32_t tint = 0, bool flip = false,
+               bool upsideDown = false)
+    {
+        ImageIf(x, y, scale, img, iw, ih, tint, flip, upsideDown, [](int, int) { return false; });
+    }
+    // The same, leaving out the pixels where `hidden(x, y)` says something stands in front.
+    template <class Hidden>
+    void ImageIf(float x, float y, float scale, const uint32_t* img, int iw, int ih, uint32_t tint, bool flip, bool upsideDown,
+                 const Hidden& hidden)
+    {
+        if (!img || scale <= 0) return;
+        const int x0 = std::max(0, (int)std::floor(x)), y0 = std::max(0, (int)std::floor(y));
+        const int x1 = std::min(w, (int)std::ceil(x + iw * scale)), y1 = std::min(h, (int)std::ceil(y + ih * scale));
+        if (x1 <= x0 || y1 <= y0) return;
+        x0d = std::min(x0d, x0);
+        y0d = std::min(y0d, y0);
+        x1d = std::max(x1d, x1);
+        y1d = std::max(y1d, y1);
+        for (int yy = y0; yy < y1; yy++)
+        {
+            const int ty = (int)((yy + 0.5f - y) / scale);
+            if (ty < 0 || ty >= ih) continue;
+            for (int xx = x0; xx < x1; xx++)
+            {
+                const int tx = (int)((xx + 0.5f - x) / scale);
+                if (tx < 0 || tx >= iw) continue;
+                const uint32_t c = img[(upsideDown ? ih - 1 - ty : ty) * iw + (flip ? iw - 1 - tx : tx)];
+                if ((c >> 24) && !hidden(xx, yy)) px[(size_t)yy * w + xx] = tint ? tint : c;
+            }
+        }
     }
 
     // 5x7 glyphs, one row per byte, bit 4 is the leftmost pixel.
@@ -102,17 +139,11 @@ struct Canvas
             { 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04 }, // !
             { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 }, // (
             { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 }, // )
-            // PlayStation's button symbols (controls.h, PS_*): cross, circle, square, triangle. Smaller
-            // than the letters, so the cross and the circle are not taken for an X and an O.
-            { 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x00 },
-            { 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E, 0x00 },
-            { 0x00, 0x1F, 0x11, 0x11, 0x11, 0x1F, 0x00 },
-            { 0x00, 0x04, 0x0A, 0x0A, 0x11, 0x1F, 0x00 },
         };
         if (c >= 'a' && c <= 'z') c -= 32;
         if (c >= 'A' && c <= 'Z') return font[c - 'A'];
         if (c >= '0' && c <= '9') return font[26 + c - '0'];
-        static const char punct[] = ":-+./<>!()\x01\x02\x03\x04";
+        static const char punct[] = ":-+./<>!()";
         const char* p = c ? strchr(punct, c) : nullptr;
         return p ? font[36 + (p - punct)] : nullptr;
     }
@@ -143,6 +174,9 @@ struct MenuItem
 {
     std::string label;
     std::string value; // shown right-aligned; empty for plain actions
+    // false: the value is only shown (no "< >" round it) and the item is chosen like an action,
+    // left and right doing nothing (a key on the KEYBOARD KEYS page).
+    bool stepped = true;
 };
 
 struct Menu
@@ -161,12 +195,13 @@ struct Menu
         if (in.up) selected = (selected + n - 1) % n;
         if (in.down) selected = (selected + 1) % n;
         if (in.accept) return selected;
-        if (in.left && !items[selected].value.empty())
+        const bool stepped = !items[selected].value.empty() && items[selected].stepped;
+        if (in.left && stepped)
         {
             dir = -1;
             return selected;
         }
-        if (in.right && !items[selected].value.empty())
+        if (in.right && stepped)
         {
             dir = 1;
             return selected;
@@ -174,10 +209,8 @@ struct Menu
         return -1;
     }
 
-    // Where the box and its rows were last drawn (Draw), in the canvas's pixels, and the first
-    // row shown (a list longer than the screen scrolls with the chosen row: CHEATS).
+    // Where the box and its rows were last drawn (Draw), in the canvas's pixels.
     mutable int drawnX = 0, drawnY = 0, drawnW = 0, drawnH = 0, drawnLineH = 0, drawnFirstY = 0;
-    mutable int scroll = 0;
 
     // The row at (x, y) of the canvas the menu was drawn on (touch screens): its index, -1 for
     // a point in the box but on no row, -2 for a point outside the box.
@@ -185,27 +218,25 @@ struct Menu
     {
         if (drawnW <= 0 || x < drawnX || x >= drawnX + drawnW || y < drawnY || y >= drawnY + drawnH) return -2;
         if (drawnLineH <= 0 || y < drawnFirstY) return -1;
-        const int i = scroll + (y - drawnFirstY) / drawnLineH;
+        const int i = (y - drawnFirstY) / drawnLineH;
         return i < (int)items.size() ? i : -1;
     }
 
     void Draw(Canvas& c, const std::string& title, const std::string& hint) const
     {
+        // With no title the box starts with the first item.
+        const bool hasTitle = !title.empty();
+        const int rows = (int)items.size() + (hasTitle ? 3 : 2);
         int scale = c.h / 240;
+        // (Smaller letters if even rows 9 * scale apart would not fit: the PC's long menu in a
+        // 720-line window.)
+        while (scale > 1 && 9 * scale * rows + 6 * scale > c.h - 4) scale--;
         if (scale < 1) scale = 1;
         int lineH = 11 * scale;
         // (Rows closer together if they would not all fit on the screen, down to 9 * scale.)
-        // With no title the box starts with the first item.
-        const bool hasTitle = !title.empty();
-        // (As many rows as fit at the smallest spacing; the rest scroll into view.)
-        const int fit = std::max(1, (c.h - 4 - 6 * scale) / (9 * scale) - (hasTitle ? 3 : 2));
-        const int shown = std::min((int)items.size(), fit);
-        if (selected < scroll) scroll = selected;
-        if (selected >= scroll + shown) scroll = selected - shown + 1;
-        scroll = std::max(0, std::min(scroll, (int)items.size() - shown));
-        const int rows = shown + (hasTitle ? 3 : 2);
         if (lineH * rows + 6 * scale > c.h - 4) lineH = std::max(9 * scale, (c.h - 4 - 6 * scale) / rows);
-        int boxW = 190 * scale;
+        // (Wide enough for FAST FORWARD MUSIC and its < NORMAL SPEED >.)
+        int boxW = 220 * scale;
         if (boxW > c.w - 8) boxW = c.w - 8;
         int boxH = lineH * rows + 6 * scale;
         int bx = (c.w - boxW) / 2, by = (c.h - boxH) / 2;
@@ -223,10 +254,7 @@ struct Menu
         if (hasTitle) c.Text(bx + (boxW - Canvas::TextWidth(title, scale)) / 2, by + 3 * scale, title, scale, 0xFFFFD75E);
 
         int y = by + (hasTitle ? lineH : 0) + 5 * scale;
-        // (Marks at the box's right edge where rows are scrolled out of view, above or below.)
-        if (scroll > 0) c.Text(bx + boxW - 8 * scale, y - lineH + 2 * scale, "+", scale, 0xFF8FA0C0);
-        if (scroll + shown < (int)items.size()) c.Text(bx + boxW - 8 * scale, y + shown * lineH - 2 * scale, "+", scale, 0xFF8FA0C0);
-        for (int i = scroll; i < scroll + shown; i++)
+        for (int i = 0; i < (int)items.size(); i++)
         {
             bool sel = i == selected;
             if (sel) c.Fill(bx + 2 * scale, y - 2 * scale, boxW - 4 * scale, lineH, 0xFF3D6FD1);
@@ -234,7 +262,7 @@ struct Menu
             c.Text(bx + 6 * scale, y, items[i].label, scale, col);
             if (!items[i].value.empty())
             {
-                std::string v = "< " + items[i].value + " >";
+                std::string v = items[i].stepped ? "< " + items[i].value + " >" : items[i].value;
                 c.Text(bx + boxW - 6 * scale - Canvas::TextWidth(v, scale), y, v, scale, col);
             }
             y += lineH;

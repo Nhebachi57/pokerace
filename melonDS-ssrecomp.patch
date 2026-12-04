@@ -1,5 +1,5 @@
 diff --git a/src/ARM.cpp b/src/ARM.cpp
-index 827fcb0..3be7517 100644
+index 827fcb0..2f38080 100644
 --- a/src/ARM.cpp
 +++ b/src/ARM.cpp
 @@ -22,6 +22,7 @@
@@ -66,19 +66,27 @@ index 827fcb0..3be7517 100644
  void ARMv4::JumpTo(u32 addr, bool restorecpsr)
  {
      if (restorecpsr)
-@@ -629,6 +669,11 @@ void ARMv5::Execute()
-                 return;
-             }
+@@ -621,6 +661,19 @@ void ARMv5::Execute()
+         {
+             u32 instrAddr = R[15] - ((CPSR&0x20)?2:4);
  
 +            // ssrecomp: a block starting at a watched address (see SsrWatch.h). Checked before
-+            // the lookup, as the first run of a block happens while it is compiled.
++            // the lookup, as the first run of a block happens while it is compiled. Between two
++            // blocks every register is in R[], so the hook may send the processor elsewhere
++            // (JumpTo: the PokeRace teleport, frontend/mp_game.h), and the block run is then the
++            // one there.
 +            if (SsrWatch.Test(instrAddr))
++            {
++                SsrWatch.Between = true;
 +                SsrWatch.Hook(SsrWatch.User, instrAddr, CPSR & 0x20);
++                SsrWatch.Between = false;
++                instrAddr = R[15] - ((CPSR&0x20)?2:4);
++            }
 +
-             JitBlockEntry block = NDS.JIT.LookUpBlock(0, FastBlockLookup,
-                 instrAddr - FastBlockLookupStart, instrAddr);
-             if (block)
-@@ -657,7 +702,11 @@ void ARMv5::Execute()
+             if ((instrAddr < FastBlockLookupStart || instrAddr >= (FastBlockLookupStart + FastBlockLookupSize))
+                 && !NDS.JIT.SetupExecutableRegion(0, instrAddr, FastBlockLookup, FastBlockLookupStart, FastBlockLookupSize))
+             {
+@@ -657,7 +710,11 @@ void ARMv5::Execute()
          else
  #endif
          {
@@ -91,7 +99,7 @@ index 827fcb0..3be7517 100644
              {
                  if constexpr (mode == CPUExecuteMode::InterpreterGDB)
                      GdbCheckC();
-@@ -698,6 +747,8 @@ void ARMv5::Execute()
+@@ -698,6 +755,8 @@ void ARMv5::Execute()
                      AddCycles_C();
              }
  
@@ -100,7 +108,7 @@ index 827fcb0..3be7517 100644
              // TODO optimize this shit!!!
              if (Halted)
              {
-@@ -729,6 +780,9 @@ template void ARMv5::Execute<CPUExecuteMode::InterpreterGDB>();
+@@ -729,6 +788,9 @@ template void ARMv5::Execute<CPUExecuteMode::InterpreterGDB>();
  template void ARMv5::Execute<CPUExecuteMode::JIT>();
  #endif
  
@@ -110,7 +118,7 @@ index 827fcb0..3be7517 100644
  template <CPUExecuteMode mode>
  void ARMv4::Execute()
  {
-@@ -796,6 +850,7 @@ void ARMv4::Execute()
+@@ -796,6 +858,7 @@ void ARMv4::Execute()
          else
  #endif
          {
@@ -118,7 +126,7 @@ index 827fcb0..3be7517 100644
              if (CPSR & 0x20) // THUMB
              {
                  if constexpr (mode == CPUExecuteMode::InterpreterGDB)
-@@ -1121,7 +1176,8 @@ u32 ARMv5::ReadMem(u32 addr, int size)
+@@ -1121,7 +1184,8 @@ u32 ARMv5::ReadMem(u32 addr, int size)
  
  void ARMv4::DataRead8(u32 addr, u32* val)
  {
@@ -128,7 +136,7 @@ index 827fcb0..3be7517 100644
      DataRegion = addr;
      DataCycles = NDS.ARM7MemTimings[addr >> 15][0];
  }
-@@ -1130,7 +1186,8 @@ void ARMv4::DataRead16(u32 addr, u32* val)
+@@ -1130,7 +1194,8 @@ void ARMv4::DataRead16(u32 addr, u32* val)
  {
      addr &= ~1;
  
@@ -138,7 +146,7 @@ index 827fcb0..3be7517 100644
      DataRegion = addr;
      DataCycles = NDS.ARM7MemTimings[addr >> 15][0];
  }
-@@ -1139,7 +1196,8 @@ void ARMv4::DataRead32(u32 addr, u32* val)
+@@ -1139,7 +1204,8 @@ void ARMv4::DataRead32(u32 addr, u32* val)
  {
      addr &= ~3;
  
@@ -148,7 +156,7 @@ index 827fcb0..3be7517 100644
      DataRegion = addr;
      DataCycles = NDS.ARM7MemTimings[addr >> 15][2];
  }
-@@ -1148,13 +1206,15 @@ void ARMv4::DataRead32S(u32 addr, u32* val)
+@@ -1148,13 +1214,15 @@ void ARMv4::DataRead32S(u32 addr, u32* val)
  {
      addr &= ~3;
  
@@ -166,7 +174,7 @@ index 827fcb0..3be7517 100644
      DataRegion = addr;
      DataCycles = NDS.ARM7MemTimings[addr >> 15][0];
  }
-@@ -1163,7 +1223,8 @@ void ARMv4::DataWrite16(u32 addr, u16 val)
+@@ -1163,7 +1231,8 @@ void ARMv4::DataWrite16(u32 addr, u16 val)
  {
      addr &= ~1;
  
@@ -176,7 +184,7 @@ index 827fcb0..3be7517 100644
      DataRegion = addr;
      DataCycles = NDS.ARM7MemTimings[addr >> 15][0];
  }
-@@ -1172,7 +1233,8 @@ void ARMv4::DataWrite32(u32 addr, u32 val)
+@@ -1172,7 +1241,8 @@ void ARMv4::DataWrite32(u32 addr, u32 val)
  {
      addr &= ~3;
  
@@ -186,7 +194,7 @@ index 827fcb0..3be7517 100644
      DataRegion = addr;
      DataCycles = NDS.ARM7MemTimings[addr >> 15][2];
  }
-@@ -1181,7 +1243,8 @@ void ARMv4::DataWrite32S(u32 addr, u32 val)
+@@ -1181,7 +1251,8 @@ void ARMv4::DataWrite32S(u32 addr, u32 val)
  {
      addr &= ~3;
  
@@ -196,7 +204,7 @@ index 827fcb0..3be7517 100644
      DataCycles += NDS.ARM7MemTimings[addr >> 15][3];
  }
  
-@@ -1293,6 +1356,7 @@ u32 ARMv4::BusRead32(u32 addr)
+@@ -1293,6 +1364,7 @@ u32 ARMv4::BusRead32(u32 addr)
      return NDS.ARM7Read32(addr);
  }
  
@@ -3124,22 +3132,59 @@ index 17e656e..22df46a 100644
      const u32 MainRAMMaxSize = 0x1000000;
  
 diff --git a/src/SPU.cpp b/src/SPU.cpp
-index 3c4aca7..7106495 100644
+index 3c4aca7..6beb82e 100644
 --- a/src/SPU.cpp
 +++ b/src/SPU.cpp
-@@ -16,6 +16,7 @@
+@@ -16,6 +16,8 @@
      with melonDS. If not, see http://www.gnu.org/licenses/.
  */
  
 +#include "SsrProf.h" // ssrecomp
++#include "SsrAudio.h" // ssrecomp
  #include <stdio.h>
  #include <string.h>
  #include <cmath>
-@@ -852,6 +853,7 @@ void SPUCaptureUnit::Run(u32 cycles, s32 sample)
+@@ -461,6 +463,7 @@ T SPUChannel::FIFO_ReadData()
+ 
+ void SPUChannel::Start()
+ {
++    if (SsrAudio::OnChannelStart) SsrAudio::OnChannelStart(&NDS, Num); // ssrecomp
+     Timer = TimerReload;
+ 
+     if (((Cnt >> 29) & 0x3) == 3)
+@@ -852,15 +855,22 @@ void SPUCaptureUnit::Run(u32 cycles, s32 sample)
  
  void SPU::Mix(u32 spucycles)
  {
 +    SsrProf::Scope prof(SsrProf::Sound); // ssrecomp
      s32 left = 0, right = 0;
      s32 leftoutput = 0, rightoutput = 0;
+ 
+     if (Cnt & (1<<15))
+     {
+-        s32 ch0 = Channels[0].DoRun(spucycles);
+-        s32 ch1 = Channels[1].DoRun(spucycles);
+-        s32 ch2 = Channels[2].DoRun(spucycles);
+-        s32 ch3 = Channels[3].DoRun(spucycles);
++        // ssrecomp: muted channels run unheard, the music's at its volume (SsrAudio.h), in the capture too.
++        const auto run = [&](int i) {
++            s32 v = Channels[i].DoRun(spucycles);
++            if ((SsrAudio::MuteMask >> i) & 1) return s32(0);
++            return (SsrAudio::MusicMask >> i) & 1 ? (s32)((s64)v * SsrAudio::MusicGain >> 8) : v;
++        };
++        s32 ch0 = run(0);
++        s32 ch1 = run(1);
++        s32 ch2 = run(2);
++        s32 ch3 = run(3);
+ 
+         // TODO: addition from capture registers
+         Channels[0].PanOutput(ch0, left, right);
+@@ -873,7 +883,7 @@ void SPU::Mix(u32 spucycles)
+         {
+             SPUChannel* chan = &Channels[i];
+ 
+-            s32 channel = chan->DoRun(spucycles);
++            s32 channel = run(i);
+             chan->PanOutput(channel, left, right);
+         }
  

@@ -152,6 +152,10 @@ public:
     virtual bool TakesAtlas() const { return false; }
     // Whether the picture of the last Submit is finished (Fetch would not wait).
     virtual bool Done(int /*slot*/) { return true; }
+    // The depth of the slot's fetched picture (W x H, its rows in the same order), when
+    // WideGpuDepthWanted asked for it; w: 1/W (nearer larger), else the DS's Z / 2^24 (nearer
+    // smaller). nullptr if there is none.
+    virtual const float* Depth(int /*slot*/, bool& /*w*/) { return nullptr; }
 };
 
 // Works out what to draw for the polygons of a wide frame (as GPU3D_Wide.cpp's Draw sees
@@ -214,6 +218,9 @@ extern u64 WideGpuTexVersion;
 // lowers the widescreen view's detail when this takes more of each frame than there is room for
 // (see LOWER DETAIL WHEN BUSY in main.cpp).
 extern std::atomic<u64> WideGpuBusyNs;
+// Set by the frontend while it wants the pictures' depth (WideGpuBackend::Depth): the other race
+// players' sprites hidden behind the scenery (frontend/multiplayer.h).
+extern std::atomic<bool> WideGpuDepthWanted;
 
 // The backend in use, if any (the frontend sets it up; see WideGpuStart).
 extern std::unique_ptr<WideGpuBackend> WideGpuCurrent;

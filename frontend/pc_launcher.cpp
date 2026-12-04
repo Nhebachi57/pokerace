@@ -38,7 +38,6 @@
 #include "thirdparty/stb_image.h"
 #undef STB_IMAGE_IMPLEMENTATION
 #include "launcher.h"
-#include "controls.h"
 #if !defined(__ANDROID__) && !defined(__SWITCH__)
 #include "shortcuts.h"
 #endif
@@ -58,7 +57,6 @@ namespace
 std::vector<std::string> g_args;
 std::vector<char*> g_argv;
 bool g_canChange = false, g_change = false;
-std::string g_name;
 
 bool Exists(const std::string& path)
 {
@@ -242,7 +240,7 @@ bool Playable(const Folders& fo, const Launcher::Game& g)
 {
     if (!g.known) return false;
     if (g.code == "IPGE" || g.code == "IPKE") return rc_num_chunks > 0;
-    return Exists(fo.funcs + "/" + g.code + ".txt");
+    return Exists(fo.funcs + "/" + BaseGameCode(g.code) + ".txt");
 }
 
 // The ROMs in the roms folder (and any left beside the program), their saves in saves/.
@@ -280,6 +278,27 @@ std::vector<Launcher::Game> FindGames(const Folders& fo, std::map<std::string, s
             games.push_back(std::move(g));
         }
     }
+    // The same game twice (a randomized copy beside the original, say): the ROM put in the folder
+    // first keeps the game's save (white2.sav), each other one gets a save named after its file and
+    // shows that name under it. (st_ctime: the file's creation on Windows.)
+    for (Launcher::Game& g : games)
+    {
+        struct stat a, b;
+        if (!g.known || stat(g.rom.c_str(), &a) != 0) continue;
+        for (const Launcher::Game& o : games)
+            if (&o != &g && o.code == g.code && stat(o.rom.c_str(), &b) == 0 &&
+                (b.st_ctime < a.st_ctime || (b.st_ctime == a.st_ctime && &o < &g)))
+            {
+                std::string stem = g.rom.substr(g.rom.find_last_of("/\\") + 1);
+                stem.resize(stem.size() - 4); // (.nds)
+                g.saveName = stem + ".sav";
+                g.hasSave = stat((fo.saves + "/" + g.saveName).c_str(), &b) == 0;
+                g.where = stem.substr(0, 17);
+                break;
+            }
+    }
+    // (The original first: --game and the desktop shortcuts start the first of a game in the list.)
+    std::stable_partition(games.begin(), games.end(), [](const Launcher::Game& g) { return g.where.empty(); });
     Launcher::Sort(games);
     return games;
 }
@@ -341,7 +360,6 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
     Canvas canvas;
     std::map<std::string, std::vector<uint32_t>> artCache;
     std::vector<SDL_GameController*> pads;
-    std::vector<SDL_Joystick*> joys; // (gamepads SDL has no layout for)
     int first = 0, result = -1, cols = 3;
     std::string note;
     // Held directions repeat, as on the Switch.
@@ -355,102 +373,12 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
     int tapPlay = -1; // (the game a finger is on that was already chosen: played when it lifts)
     bool guide = false;
     Launcher::SettingsPage page;
-    // The keys and buttons changed in a game's CONTROLS (controls.h): A plays, B goes back, Y opens
-    // the settings, the directions move, as they do in the game. Keys and buttons not changed
-    // keep doing what they always did here.
-    Controls::Bindings ctl;
-    ctl.Load(fo.cfg);
-    float trig[2] = {}; // (the triggers as last seen: one pushed past half way is a press)
-    // The title band's SETTINGS (and BACK on the settings page) can be chosen like a game: up
-    // from the top row (the first option), then A.
-    bool onSettings = false, onBack = false;
     auto toggleGuide = [&]() {
         guide = !guide;
-        onBack = false;
         if (guide) page.Open(fo.cfg);
-    };
-    // KEYS AND BUTTONS (the settings page's CONTROLS): each action's key or controller button,
-    // changed as in the pause menu (main.cpp): choose one, then press what it should be (ESC or 5
-    // seconds: as it was). Kept in the settings file's map_ lines (Controls::Bindings::SaveTo).
-    bool keysOpen = false, keysKeyboard = false;
-    int keysCapture = -1;
-    Uint32 keysUntil = 0;
-    Menu keysMenu;
-    const int keysFirst = 1, keysReset = keysFirst + Controls::COUNT, keysBack = keysReset + 1;
-    auto keysStyle = [&]() { return Controls::StyleOf(pads.empty() ? nullptr : pads[0]); };
-    auto keysBuild = [&]() {
-        keysMenu.items.clear();
-        keysMenu.items.push_back({ "CHANGING", keysKeyboard ? "KEYBOARD" : "CONTROLLER" });
-        for (int a = 0; a < Controls::COUNT; a++)
-            keysMenu.items.push_back({ Controls::ActionName(a),
-                keysCapture == a ? (keysKeyboard ? "PRESS A KEY" : "PRESS A BUTTON")
-                : keysKeyboard ? Controls::KeyName(ctl.Key(a)) : Controls::InputName(ctl.Pad(a, ctl.byLabel), keysStyle()) });
-        keysMenu.items.push_back({ "RESET ALL", "" });
-        keysMenu.items.push_back({ "BACK", "" });
-    };
-    auto keysSaved = [&]() {
-        ctl.SaveTo(fo.cfg);
-        page.Open(fo.cfg, true); // (the settings page's copy of the file, so it keeps these)
-        keysBuild();
-    };
-    auto keysActivate = [&](int row) {
-        if (row == 0) keysKeyboard = !keysKeyboard;
-        else if (row >= keysFirst && row < keysReset)
-        {
-            keysCapture = row - keysFirst;
-            keysUntil = SDL_GetTicks() + 5000;
-        }
-        else if (row == keysReset)
-        {
-            ctl.Reset();
-            keysSaved();
-        }
-        else if (row == keysBack) keysOpen = false;
-        keysBuild();
-    };
-    // What is pressed while KEYS AND BUTTONS is up: a key or button to give (in = Controls::IN_*,
-    // or -1 for a key), else moving through it. True if it was taken.
-    auto keysInput = [&](int sc, int in) {
-        if (!keysOpen) return false;
-        if (keysCapture >= 0)
-        {
-            if (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_AC_BACK) keysCapture = -1;
-            else if (sc > 0 && keysKeyboard) { ctl.SetKey(keysCapture, sc); keysCapture = -1; keysSaved(); }
-            else if (in >= 0 && !keysKeyboard) { ctl.SetPad(keysCapture, in, ctl.byLabel); keysCapture = -1; keysSaved(); }
-            keysBuild();
-            return true;
-        }
-        MenuInput nav;
-        const int act = in >= 0 ? (ctl.PadCustom() ? ctl.ActionOfPad(in, ctl.byLabel)
-                                   : in == Controls::IN_A ? Controls::A : in == Controls::IN_B ? Controls::B
-                                   : in == Controls::IN_UP ? Controls::UP : in == Controls::IN_DOWN ? Controls::DOWN
-                                   : in == Controls::IN_LEFT ? Controls::LEFT : in == Controls::IN_RIGHT ? Controls::RIGHT : -1)
-                      : -1;
-        nav.up = sc == SDL_SCANCODE_UP || act == Controls::UP;
-        nav.down = sc == SDL_SCANCODE_DOWN || act == Controls::DOWN;
-        nav.left = sc == SDL_SCANCODE_LEFT || act == Controls::LEFT;
-        nav.right = sc == SDL_SCANCODE_RIGHT || act == Controls::RIGHT;
-        nav.accept = sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER || act == Controls::A || act == Controls::START;
-        nav.back = sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_AC_BACK || act == Controls::B || act == Controls::SELECT;
-        if (nav.back) { keysOpen = false; return true; }
-        int dir = 0;
-        const int hit = keysMenu.Update(nav, dir);
-        if (hit >= 0) keysActivate(hit);
-        return true;
     };
     auto change = [&](int d) {
         const char* key = page.Change(d);
-        if (key && !strcmp(key, "!keys"))
-        {
-            ctl.Load(fo.cfg);
-            keysOpen = true;
-            keysCapture = -1;
-            keysKeyboard = pads.empty() && joys.empty();
-            keysMenu.selected = keysFirst;
-            keysMenu.open = true;
-            keysBuild();
-            return;
-        }
 #if !defined(__ANDROID__) && !defined(__SWITCH__)
         // DESKTOP SHORTCUTS: made at once; what came of it shown as the option's value.
         if (key && !strcmp(key, "!shortcuts"))
@@ -471,21 +399,9 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
         }
     };
     auto choose = [&]() {
-        if (guide && onBack)
-        {
-            // (BACK: from a group to the groups, from the groups to the list.)
-            if (page.Back()) onBack = false;
-            else toggleGuide();
-            return;
-        }
         if (guide)
         {
             change(1);
-            return;
-        }
-        if (onSettings)
-        {
-            toggleGuide();
             return;
         }
 #ifdef __ANDROID__
@@ -507,28 +423,8 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
     auto move = [&](int dir) { // 1 left, 2 right, 3 up, 4 down
         if (guide)
         {
-            if (onBack)
-            {
-                if (dir == 4) onBack = false;
-                return;
-            }
             if (dir == 1 || dir == 2) change(dir == 1 ? -1 : 1);
-            else
-            {
-                const int before = page.selected;
-                page.Move(dir == 3 ? -1 : 1);
-                if (dir == 3 && page.selected == before) onBack = true; // (up from the first option)
-            }
-            return;
-        }
-        if (onSettings)
-        {
-            if (dir == 4 && !games.empty()) onSettings = false;
-            return;
-        }
-        if (dir == 3 && (games.empty() || selected < cols))
-        {
-            onSettings = true; // (up from the top row)
+            else page.Move(dir == 3 ? -1 : 1);
             return;
         }
         if (games.empty()) return;
@@ -549,103 +445,15 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
         bool any = SDL_WaitEventTimeout(&e, 50);
         while (any)
         {
-            // (KEYS AND BUTTONS takes the keys and buttons while it is up.)
-            if (keysOpen && e.type != SDL_QUIT)
-            {
-                if (e.type == SDL_KEYDOWN && !e.key.repeat) keysInput(e.key.keysym.scancode, -1);
-                else if (e.type == SDL_CONTROLLERBUTTONDOWN) keysInput(0, e.cbutton.button);
-                else if (e.type == SDL_CONTROLLERAXISMOTION)
-                {
-                    const int t = e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? 0 : e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT ? 1 : -1;
-                    if (t >= 0)
-                    {
-                        const float v = e.caxis.value / 32767.0f;
-                        if (v > 0.5f && trig[t] <= 0.5f) keysInput(0, t ? Controls::IN_RT : Controls::IN_LT);
-                        trig[t] = v;
-                    }
-                }
-                else if (e.type == SDL_JOYBUTTONDOWN)
-                {
-                    bool generic = false;
-                    for (SDL_Joystick* j : joys) generic |= SDL_JoystickInstanceID(j) == e.jbutton.which;
-                    if (generic) keysInput(0, Controls::JoyButtonInput(e.jbutton.button));
-                }
-                else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT && keysCapture < 0)
-                {
-                    // (A click or tap on a row: chosen and used.)
-                    int ww = 1, wh = 1;
-                    SDL_GetWindowSize(window, &ww, &wh);
-                    const int row = keysMenu.ItemAt(e.button.x * canvas.w / std::max(1, ww), e.button.y * canvas.h / std::max(1, wh));
-                    if (row >= 0) { keysMenu.selected = row; keysActivate(row); }
-                    else if (row == -2) keysOpen = false;
-                }
-                else if (e.type == SDL_CONTROLLERDEVICEADDED || e.type == SDL_CONTROLLERDEVICEREMOVED || e.type == SDL_JOYDEVICEADDED ||
-                         e.type == SDL_JOYDEVICEREMOVED || e.type == SDL_WINDOWEVENT)
-                    goto normal; // (controllers coming and going are still followed)
-                any = SDL_PollEvent(&e);
-                continue;
-            }
-        normal:
             switch (e.type)
             {
             case SDL_QUIT:
                 quit = true;
                 break;
             case SDL_CONTROLLERDEVICEADDED:
-                if (SDL_GameController* p = SDL_GameControllerOpen(e.cdevice.which))
-                {
-                    pads.push_back(p);
-                    const char* name = SDL_GameControllerName(p);
-                    fprintf(stderr, "[launcher] controller: %s\n", name ? name : "?");
-                }
-                break;
-            case SDL_CONTROLLERDEVICEREMOVED:
-                for (size_t i = 0; i < pads.size(); i++)
-                    if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i])) == e.cdevice.which)
-                    {
-                        SDL_GameControllerClose(pads[i]);
-                        pads.erase(pads.begin() + i);
-                        break;
-                    }
-                break;
-            case SDL_JOYDEVICEREMOVED:
-                for (size_t i = 0; i < joys.size(); i++)
-                    if (SDL_JoystickInstanceID(joys[i]) == e.jdevice.which)
-                    {
-                        SDL_JoystickClose(joys[i]);
-                        joys.erase(joys.begin() + i);
-                        break;
-                    }
-                break;
-            case SDL_JOYDEVICEADDED:
-                // Any other gamepad (SDL has no layout for it), as the games take it (main.cpp, Pads).
-                if (!SDL_IsGameController(e.jdevice.which))
-                {
-                    SDL_Joystick* j = SDL_JoystickOpen(e.jdevice.which);
-                    if (j && SDL_JoystickNumButtons(j) >= 2)
-                    {
-                        joys.push_back(j);
-                        const char* name = SDL_JoystickName(j);
-                        fprintf(stderr, "[launcher] joystick without a known layout: %s (%d buttons, %d axes, %d hats)\n",
-                            name ? name : "?", SDL_JoystickNumButtons(j), SDL_JoystickNumAxes(j), SDL_JoystickNumHats(j));
-                    }
-                    else if (j) SDL_JoystickClose(j);
-                }
+                if (SDL_GameController* p = SDL_GameControllerOpen(e.cdevice.which)) pads.push_back(p);
                 break;
             case SDL_KEYDOWN:
-            {
-                int act = -1;
-                for (int a = 0; a < Controls::COUNT; a++)
-                    if (ctl.KeyCustom(a) && ctl.key[a] == e.key.keysym.scancode) act = a;
-                if (act >= 0)
-                {
-                    if (act == Controls::A || act == Controls::START) { if (!e.key.repeat) choose(); }
-                    else if (act == Controls::B || act == Controls::MENU) { if (guide) { if (!page.Back()) guide = false; } else quit = true; }
-                    else if (act == Controls::Y) toggleGuide();
-                    else if (act >= Controls::UP && act <= Controls::RIGHT)
-                        move(act == Controls::LEFT ? 1 : act == Controls::RIGHT ? 2 : act == Controls::UP ? 3 : 4);
-                    break;
-                }
                 switch (e.key.keysym.sym)
                 {
                 case SDLK_LEFT: case SDLK_a: move(1); break;
@@ -653,7 +461,7 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
                 case SDLK_UP: case SDLK_w: move(3); break;
                 case SDLK_DOWN: case SDLK_s: move(4); break;
                 case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: if (!e.key.repeat) choose(); break;
-                case SDLK_ESCAPE: case SDLK_AC_BACK: if (guide) { if (!page.Back()) guide = false; } else quit = true; break;
+                case SDLK_ESCAPE: case SDLK_AC_BACK: if (guide) guide = false; else quit = true; break;
                 case SDLK_h: case SDLK_F1: toggleGuide(); break;
                 case SDLK_o: OpenFolder(fo.roms); break;
                 case SDLK_F11:
@@ -665,43 +473,15 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
                 default: break;
                 }
                 break;
-            }
-            case SDL_CONTROLLERAXISMOTION:
             case SDL_CONTROLLERBUTTONDOWN:
-            case SDL_JOYBUTTONDOWN:
-            {
-                // A controller's button (Controls::IN_*): a trigger counts once pushed past half
-                // way; a joystick SDL has no layout for goes by Controls::JoyButtonInput (a known
-                // controller's own joystick events are left to its controller events).
-                int in = -1;
-                if (e.type == SDL_CONTROLLERAXISMOTION)
+                switch (e.cbutton.button)
                 {
-                    const int t = e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? 0 : e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT ? 1 : -1;
-                    if (t < 0) break;
-                    const float v = e.caxis.value / 32767.0f;
-                    if (v > 0.5f && trig[t] <= 0.5f) in = t ? Controls::IN_RT : Controls::IN_LT;
-                    trig[t] = v;
+                case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_START: choose(); break;
+                case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_BACK: if (guide) guide = false; else quit = true; break;
+                case SDL_CONTROLLER_BUTTON_Y: toggleGuide(); break;
+                default: break;
                 }
-                else if (e.type == SDL_JOYBUTTONDOWN)
-                {
-                    bool generic = false;
-                    for (SDL_Joystick* j : joys) generic |= SDL_JoystickInstanceID(j) == e.jbutton.which;
-                    if (!generic) break;
-                    in = Controls::JoyButtonInput(e.jbutton.button);
-                }
-                else in = e.cbutton.button;
-                if (in < 0) break;
-                // The buttons changed in CONTROLS do their actions; otherwise A (or START) plays, B
-                // (or BACK) goes back and Y opens the settings.
-                const int act = ctl.PadCustom() ? ctl.ActionOfPad(in, ctl.byLabel)
-                              : in == Controls::IN_A || in == Controls::IN_START ? Controls::A
-                              : in == Controls::IN_B || in == Controls::IN_BACK ? Controls::B
-                              : in == Controls::IN_Y ? Controls::Y : -1;
-                if (act == Controls::A || act == Controls::START) choose();
-                else if (act == Controls::B || act == Controls::SELECT) { if (guide) { if (!page.Back()) guide = false; } else quit = true; }
-                else if (act == Controls::Y) toggleGuide();
                 break;
-            }
             case SDL_MOUSEMOTION:
             case SDL_MOUSEBUTTONDOWN:
             case SDL_MOUSEBUTTONUP:
@@ -716,7 +496,7 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
                 // settings BACK at the left; on Android FOLDER at the left of the list.
                 if (e.type == SDL_MOUSEBUTTONUP && my < 22 * s && !dragging)
                 {
-                    if (guide && mx < canvas.w / 4) { if (!page.Back()) guide = false; }
+                    if (guide && mx < canvas.w / 4) guide = false;
                     else if (!guide && mx > canvas.w * 3 / 4) toggleGuide();
 #ifdef __ANDROID__
                     else if (!guide && mx < canvas.w / 4) JavaVoid("chooseFolder");
@@ -782,10 +562,9 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
                     choose();
                     break;
                 }
-                if (i >= 0 && (i != selected || onSettings) && (e.type == SDL_MOUSEBUTTONDOWN || (e.motion.xrel || e.motion.yrel)))
+                if (i >= 0 && i != selected && (e.type == SDL_MOUSEBUTTONDOWN || (e.motion.xrel || e.motion.yrel)))
                 {
                     selected = i;
-                    onSettings = false;
                     note.clear();
                 }
 #ifdef __ANDROID__
@@ -808,38 +587,15 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
         for (SDL_GameController* p : pads)
         {
             const int ax = SDL_GameControllerGetAxis(p, SDL_CONTROLLER_AXIS_LEFTX), ay = SDL_GameControllerGetAxis(p, SDL_CONTROLLER_AXIS_LEFTY);
-            // (The buttons the directions have in CONTROLS: the D-pad unless changed.)
-            auto down = [&](int a) {
-                const int in = ctl.Pad(a, ctl.byLabel);
-                if (in == Controls::IN_LT || in == Controls::IN_RT)
-                    return SDL_GameControllerGetAxis(p, in == Controls::IN_LT ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000;
-                return SDL_GameControllerGetButton(p, (SDL_GameControllerButton)in) != 0;
-            };
-            if (down(Controls::LEFT) || ax < -16000) dir = 1;
-            else if (down(Controls::RIGHT) || ax > 16000) dir = 2;
-            else if (down(Controls::UP) || ay < -16000) dir = 3;
-            else if (down(Controls::DOWN) || ay > 16000) dir = 4;
+            if (SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || ax < -16000) dir = 1;
+            else if (SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || ax > 16000) dir = 2;
+            else if (SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_DPAD_UP) || ay < -16000) dir = 3;
+            else if (SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || ay > 16000) dir = 4;
             if (dir) break;
-        }
-        for (SDL_Joystick* j : joys)
-        {
-            if (dir) break;
-            const Uint8 h = SDL_JoystickNumHats(j) > 0 ? SDL_JoystickGetHat(j, 0) : 0;
-            const int ax = SDL_JoystickNumAxes(j) >= 2 ? SDL_JoystickGetAxis(j, 0) : 0, ay = SDL_JoystickNumAxes(j) >= 2 ? SDL_JoystickGetAxis(j, 1) : 0;
-            if ((h & SDL_HAT_LEFT) || ax < -16000) dir = 1;
-            else if ((h & SDL_HAT_RIGHT) || ax > 16000) dir = 2;
-            else if ((h & SDL_HAT_UP) || ay < -16000) dir = 3;
-            else if ((h & SDL_HAT_DOWN) || ay > 16000) dir = 4;
         }
         held = dir && dir == heldDir ? held + 1 : dir ? 1 : 0;
         heldDir = dir;
-        if ((held == 1 || (held > 8 && held % 3 == 0)) && !keysOpen) move(dir);
-        // (KEYS AND BUTTONS: the capture's 5 seconds.)
-        if (keysOpen && keysCapture >= 0 && SDL_GetTicks() > keysUntil)
-        {
-            keysCapture = -1;
-            keysBuild();
-        }
+        if (held == 1 || (held > 8 && held % 3 == 0)) move(dir);
 
 #ifdef __ANDROID__
         // Back from Android's folder picker (or its "All files access" page): the folder it
@@ -878,52 +634,26 @@ int PickGame(Folders& fo, std::vector<Launcher::Game>& games, int selected, bool
             if (texture) SDL_DestroyTexture(texture);
             texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, ow, oh);
         }
-        // A controller's buttons named as it has them (PlayStation's CROSS, TRIANGLE, ...) and as
-        // CONTROLS has them, while one is connected.
-        const bool padIn = !pads.empty() || !joys.empty();
-        auto btn = [&](int a) {
-            const int def = a == Controls::A ? Controls::IN_A : a == Controls::B ? Controls::IN_B : Controls::IN_Y;
-            return std::string(Controls::InputName(ctl.PadCustom() ? ctl.Pad(a, ctl.byLabel) : def,
-                Controls::StyleOf(pads.empty() ? nullptr : pads[0])));
-        };
 #ifdef __ANDROID__
-        const std::string hint = games.empty() ? "TAP OR PRESS " + (padIn ? btn(Controls::A) : std::string("A")) + " TO CHOOSE YOUR ROMS FOLDER    BACK: QUIT"
-                               : padIn ? "TAP A GAME TWICE OR PRESS " + btn(Controls::A) + " TO PLAY    " + btn(Controls::Y) + ": SETTINGS    BACK: QUIT"
-                                       : std::string("TAP A GAME TWICE TO PLAY    SETTINGS: AT THE TOP    BACK: QUIT");
-        const std::string pageHint = padIn ? "UP / DOWN: CHOOSE    " + btn(Controls::A) + ": CHANGE    " + btn(Controls::B) + ": BACK"
-                                           : std::string("TAP AN OPTION THEN TAP AGAIN TO CHANGE    DRAG TO SCROLL    BACK: DONE");
+        const std::string hint = games.empty() ? "TAP OR PRESS A TO CHOOSE YOUR ROMS FOLDER    BACK: QUIT"
+                                               : "TAP A GAME TWICE OR PRESS A TO PLAY    Y: SETTINGS    BACK: QUIT";
+        const char* pageHint = "TAP AN OPTION THEN TAP AGAIN TO CHANGE    DRAG TO SCROLL    BACK: DONE";
 #else
-        const std::string hint = games.empty() ? std::string("O: OPEN THE ROMS FOLDER    H: SETTINGS    ESC: QUIT")
-                               : padIn ? btn(Controls::A) + ": PLAY    " + btn(Controls::Y) + ": SETTINGS    " + btn(Controls::B) + ": QUIT"
-                                       : std::string("ENTER: PLAY    H: SETTINGS    O: ROMS FOLDER    ESC: QUIT");
-        const std::string pageHint = page.group < 0 ? (padIn ? "UP / DOWN: CHOOSE    " + btn(Controls::A) + ": OPEN    " + btn(Controls::B) + ": BACK"
-                                                             : std::string("UP / DOWN: CHOOSE    ENTER: OPEN    ESC: BACK"))
-                                   : padIn ? "UP / DOWN: CHOOSE    LEFT / RIGHT / " + btn(Controls::A) + ": CHANGE    " + btn(Controls::B) + ": BACK"
-                                           : std::string("UP / DOWN: CHOOSE    LEFT / RIGHT / ENTER: CHANGE    ESC: BACK");
+        const std::string hint = games.empty() ? "O: OPEN THE ROMS FOLDER    H: SETTINGS    ESC: QUIT"
+                                               : "ENTER OR A: PLAY    H OR Y: SETTINGS    O: ROMS FOLDER    ESC: QUIT";
+        const char* pageHint = "UP / DOWN: CHOOSE    LEFT / RIGHT / ENTER: CHANGE    ESC OR B: BACK";
 #endif
         static const Launcher::Theme theme;
         if (guide) page.Draw(canvas, pageHint, theme);
-        if (guide && keysOpen)
-        {
-            std::string kh = keysCapture >= 0 ? (keysKeyboard ? "ESC: LEAVE IT AS IT WAS" : "OR WAIT 5 SECONDS: AS IT WAS")
-                           : padIn ? btn(Controls::A) + ": CHANGE   " + btn(Controls::B) + ": BACK" : std::string("ENTER: CHANGE   ESC: BACK");
-            if (keysCapture < 0 && keysMenu.selected == 0) kh = "CHANGE: KEYBOARD OR CONTROLLER";
-            keysMenu.Draw(canvas, "KEYS AND BUTTONS", kh);
-        }
-        else cols = Launcher::Draw(canvas, games, onSettings ? -1 : selected, first, note, hint, theme);
+        else cols = Launcher::Draw(canvas, games, selected, first, note, hint, theme);
         {
             // The title band's buttons (for touch screens and the mouse): SETTINGS, or BACK in
             // the settings; on Android FOLDER, to choose the ROM folder again.
             const int s = std::max(1, canvas.h / 240);
-            // (The chosen one, by the D-pad: framed as a game is.)
-            auto button = [&](int x, const char* text, bool on) {
-                if (on) canvas.Fill(x - 3 * s, 4 * s, Canvas::TextWidth(text, s) + 5 * s, 13 * s, theme.frame);
-                canvas.Text(x, 7 * s, text, s, on ? theme.title : theme.hint);
-            };
-            if (guide) button(8 * s, "< BACK", onBack);
+            if (guide) canvas.Text(8 * s, 7 * s, "< BACK", s, theme.hint);
             else
             {
-                button(canvas.w - 8 * s - Canvas::TextWidth("SETTINGS", s), "SETTINGS", onSettings);
+                canvas.Text(canvas.w - 8 * s - Canvas::TextWidth("SETTINGS", s), 7 * s, "SETTINGS", s, theme.hint);
 #ifdef __ANDROID__
                 canvas.Text(8 * s, 7 * s, "FOLDER", s, theme.hint);
 #endif
@@ -1086,7 +816,6 @@ bool Start(int& argc, char**& argv)
     if (chosen < 0) return false;
     g_canChange = true;
     const Launcher::Game& game = games[chosen];
-    if (const Launcher::KnownGame* k = Launcher::Known(game.code)) g_name = k->name;
     if (FILE* f = fopen(lastPath.c_str(), "w"))
     {
         fprintf(f, "%s\n", game.rom.c_str());
@@ -1097,12 +826,10 @@ bool Start(int& argc, char**& argv)
     g_args = { argc > 0 && argv[0] ? argv[0] : "pokemon-ds-wide", game.rom, "--save", fo.saves + "/" + game.saveName,
                "--config", fo.cfg, "--jit" };
     // SoulSilver and HeartGold take their layouts from the program's own tables and must not be
-    // given a function table (one switches to the Black games' layouts); the others take theirs.
-    if (game.code != "IPGE" && game.code != "IPKE")
-    {
-        g_args.push_back("--funcs");
-        g_args.push_back(fo.funcs + "/" + game.code + ".txt");
-    }
+    // given a function table (one switches to the Black games' layouts), only the race's few
+    // functions (watched beside them); the others take theirs.
+    g_args.push_back(game.code != "IPGE" && game.code != "IPKE" ? "--funcs" : "--race-funcs");
+    g_args.push_back(fo.funcs + "/" + BaseGameCode(game.code) + ".txt");
     for (auto& a : g_args) g_argv.push_back(a.data());
     g_argv.push_back(nullptr);
     argc = (int)g_args.size();
@@ -1111,7 +838,6 @@ bool Start(int& argc, char**& argv)
 }
 
 bool CanChangeGame() { return g_canChange; }
-const char* GameName() { return g_name.c_str(); }
 void ChangeGame() { g_change = true; }
 
 void Finish()

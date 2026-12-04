@@ -5,6 +5,7 @@
 // drawn into a picture on a PC as well; the Switch shows it with switch_platform.cpp before the
 // game's window opens.
 #include <algorithm>
+#include "basegame.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +58,7 @@ inline const KnownGame* Known(const std::string& code)
         { "IRBO", "Pokemon Black", "black.sav" },
         { "IRAO", "Pokemon White", "white.sav" },
         { "IREO", "Pokemon Black 2", "black2.sav" },
+        { "IMWE", "Pokemon Black 2+", "black2plus.sav" }, // (a Black 2 hack: basegame.h)
         { "IRDO", "Pokemon White 2", "white2.sav" },
         { "IPKE", "Pokemon HeartGold", "heartgold.sav" },
         { "IPGE", "Pokemon SoulSilver", "soulsilver.sav" },
@@ -68,10 +70,10 @@ inline const KnownGame* Known(const std::string& code)
 }
 inline int Order(const std::string& code)
 {
-    static const char* order[] = { "IRBO", "IRAO", "IREO", "IRDO", "IPKE", "IPGE", "CPUE" };
-    for (int i = 0; i < 7; i++)
+    static const char* order[] = { "IRBO", "IRAO", "IREO", "IMWE", "IRDO", "IPKE", "IPGE", "CPUE" };
+    for (int i = 0; i < 8; i++)
         if (code == order[i]) return i;
-    return 7;
+    return 8;
 }
 
 inline bool EndsWithNds(const std::string& name)
@@ -482,6 +484,8 @@ inline std::vector<Setting> SettingsList()
     l.push_back({ "battle_buttons", "BATTLE BUTTONS", { { "corner", "CORNER" }, { "panel", "PANEL" }, { "strip", "STRIP" } }, "strip",
                   "WHERE THE BATTLE MENU GOES. CORNER: SMALL BUTTONS IN A CORNER. PANEL: THE FIGHT / BAG / POKEMON / RUN PANEL FROM THE GAME BESIDE THE BATTLE. "
                   "STRIP: LARGE BUTTONS IN THE MESSAGE BOX IN BLACK AND WHITE (CORNER IN THE OTHERS). SOULSILVER / HEARTGOLD / PLATINUM HAVE THEIR OWN." });
+    l.push_back({ "ff_music", "FAST FORWARD MUSIC", { { "1", "NORMAL SPEED" }, { "0", "FAST" } }, "1",
+                  "NORMAL SPEED: WHILE THE GAME RUNS FASTER (FAST FORWARD, A RACE'S SPEED RULES) ITS MUSIC PLAYS AT NORMAL SPEED. SOUND EFFECTS AND CRIES FOLLOW THE GAME." });
 #ifdef __SWITCH__
     l.push_back({ "wide_lines", "WORLD DETAIL", { { "192", "192" }, { "288", "288" }, { "384", "384" }, { "540", "540" }, { "720", "720" } }, "",
                   "HOW MANY LINES THE WIDE 3D WORLD IS DRAWN WITH. 720 IS FULL SHARPNESS ON THE SWITCH. LOWER IS LIGHTER ON THE CONSOLE." });
@@ -516,7 +520,7 @@ inline std::vector<Setting> SettingsList()
                   "PAUSE MENU: START ON A CONTROLLER OPENS THE PAUSE MENU WHILE PLAYING. DS START: IT IS THE DS START BUTTON (THE GAMES HARDLY USE IT). THE START ON THE SCREEN IS ALWAYS THE DS START." });
 #else
     l.push_back({ "start_button", "START BUTTON", { { "menu", "PAUSE MENU" }, { "ds", "DS START" } }, "menu",
-                  "PAUSE MENU: START ON A CONTROLLER (MENU ON XBOX / OPTIONS ON PS) OPENS THE PAUSE MENU WHILE PLAYING. DS START: IT IS THE DS START BUTTON (THE GAMES HARDLY USE IT). ENTER IS ALWAYS THE DS START." });
+                  "PAUSE MENU: START ON A CONTROLLER (MENU ON XBOX / OPTIONS ON PS) OPENS THE PAUSE MENU WHILE PLAYING. DS START: IT IS THE DS START BUTTON (THE GAMES HARDLY USE IT). ENTER (OR YOUR KEY FOR START) IS ALWAYS THE DS START." });
 #endif
 #ifndef __SWITCH__
     l.push_back({ "buttons", "BUTTONS", { { "labels", "BY LABEL" }, { "positions", "BY POSITION" } }, "labels",
@@ -549,13 +553,10 @@ inline std::vector<Setting> SettingsList()
 #else
     l.push_back({ nullptr, "THE PAUSE MENU", {}, "", "ESC ON THE KEYBOARD. ON A CONTROLLER: START (MENU ON XBOX / OPTIONS ON PS) OR ITS GUIDE BUTTON. EVERYTHING ABOVE IS THERE TOO." });
     l.push_back({ nullptr, "FAST FORWARD", {}, "", "HOLD THE RIGHT TRIGGER OR LEFT SHIFT (UP TO 4X). FAST FORWARD IN THE PAUSE MENU KEEPS IT ON WITHOUT HOLDING." });
-#endif
-#ifdef __SWITCH__
-    l.push_back({ "!keys", "KEYS AND BUTTONS", { { "", "CHANGE" } }, "",
-                  "GIVE ANY DS BUTTON / THE PAUSE MENU / FAST FORWARD / SWAP SCREENS ANOTHER BUTTON (ANY CONTROLLER: PRO / JOY-CON OR ONE ADDED WITH SYS-CON OR MISSIONCONTROL). GIVING ONE A BUTTON ANOTHER ONE HAD SWAPS THE TWO. ALSO IN THE PAUSE MENU (CONTROLS). THIS LIST FOLLOWS THE ONES YOU CHANGE." });
-#else
-    l.push_back({ "!keys", "KEYS AND BUTTONS", { { "", "CHANGE" } }, "",
-                  "GIVE ANY DS BUTTON / THE PAUSE MENU / FAST FORWARD / SWAP SCREENS ANOTHER KEY OR CONTROLLER BUTTON. GIVING ONE A KEY OR BUTTON ANOTHER ONE HAD SWAPS THE TWO. ALSO IN THE PAUSE MENU (CONTROLS). THIS LIST FOLLOWS THE ONES YOU CHANGE (A PLAYS / B GOES BACK / Y OPENS THESE SETTINGS)." });
+    l.push_back({ nullptr, "KEYBOARD KEYS", {}, "", "IN THE PAUSE MENU: THE KEY FOR EACH DS BUTTON. CHOOSE A BUTTON THEN PRESS ITS NEW KEY (ESC GIVES UP). "
+                  "RESET TO DEFAULTS BRINGS BACK X / Z FOR A / B AND THE OTHERS." });
+    l.push_back({ nullptr, "CONTROLLER BUTTONS", {}, "", "IN THE PAUSE MENU: THE CONTROLLER BUTTON FOR EACH DS BUTTON. CHOOSE A BUTTON THEN PRESS ITS NEW "
+                  "CONTROLLER BUTTON (ESC GIVES UP). RESET TO DEFAULTS BRINGS BACK A FOR A, B FOR B AND THE OTHERS." });
 #endif
     l.push_back({ nullptr, "SAVE STATE / LOAD STATE", {}, "", "IN THE PAUSE MENU: ONE QUICK SLOT PER GAME. YOUR SAVE IN THE GAME IS SEPARATE AND STILL WORKS AS NORMAL." });
     l.push_back({ nullptr, "RESET GAME / QUIT", {}, "", "IN THE PAUSE MENU: START THE GAME AGAIN FROM ITS TITLE SCREEN / BACK TO THIS GAME LIST." });
@@ -585,47 +586,10 @@ inline std::vector<std::string> Wrap(const std::string& text, int chars)
     return lines;
 }
 
-// The settings page's groups: first the list of them, then one group's options (Enter, Back).
-struct SettingsGroup
-{
-    const char* key;  // its row in the list of groups (a "!" key: chosen, not stored)
-    const char* name;
-    const char* text;
-};
-inline const std::vector<SettingsGroup>& SettingsGroups()
-{
-    static const std::vector<SettingsGroup> g = {
-        // (What each holds is listed under it: its options' names, ShowGroups.)
-        { "!group0", "DISPLAY", "" },
-        { "!group1", "GRAPHICS", "" },
-        { "!group2", "CONTROLS", "" },
-        { "!group3", "SHORTCUTS", "" },
-        { "!group4", "HELP", "" },
-    };
-    return g;
-}
-// Which group an option is in (SettingsGroups).
-inline int GroupOf(const Setting& s)
-{
-    if (!s.key) return !strcmp(s.name, "KEYS AND BUTTONS") ? 2 : 4;
-    static const char* display[] = { "view", "large_screen", "fullscreen", "smooth", "battle_buttons", "show_fps" };
-    static const char* controls[] = { "start_button", "buttons", "pad_touch" };
-    for (const char* k : display)
-        if (!strcmp(s.key, k)) return 0;
-    for (const char* k : controls)
-        if (!strcmp(s.key, k)) return 2;
-    if (!strcmp(s.key, "!keys")) return 2;
-    if (s.key[0] == '!') return 3; // (DESKTOP SHORTCUTS, HOME MENU ICONS)
-    return 1;
-}
-
 struct SettingsPage
 {
     std::string path;
-    std::vector<Setting> all = SettingsList();
-    std::vector<Setting> items; // what is shown: the groups, or one group's options
-    int group = -1;             // the group shown, -1: the list of groups
-    std::string groupText[8];   // (the groups' lines: their options' names)
+    std::vector<Setting> items = SettingsList();
     std::vector<std::string> lines; // the file, as it is
     int selected = 0, scroll = 0;
     // Draw keeps the chosen option in view while follow is set (the keys and the D-pad); a
@@ -661,48 +625,9 @@ struct SettingsPage
             fclose(f);
         }
         if (keepChoice) return;
-        ShowGroups(0);
-    }
-    // The list of groups, with group `sel` chosen.
-    void ShowGroups(int sel)
-    {
-        group = -1;
-        items.clear();
-        int row = 0;
-        for (int g = 0; g < (int)SettingsGroups().size(); g++)
-        {
-            bool any = false;
-            for (const Setting& s : all) any |= GroupOf(s) == g;
-            if (!any) continue; // (a platform without any of it: no SHORTCUTS on a Mac)
-            if (g == sel) row = (int)items.size();
-            const SettingsGroup& sg = SettingsGroups()[g];
-            std::string names;
-            for (const Setting& s : all)
-                if (GroupOf(s) == g) names += (names.empty() ? "" : " / ") + std::string(s.name);
-            groupText[g] = names + ".";
-            items.push_back({ sg.key, sg.name, { { "", ">" } }, "", groupText[g].c_str() });
-        }
-        selected = row;
-        scroll = 0;
-        follow = true;
-    }
-    // Group g's options.
-    void Enter(int g)
-    {
-        group = g;
-        items.clear();
-        for (const Setting& s : all)
-            if (GroupOf(s) == g) items.push_back(s);
         selected = 0;
         scroll = 0;
-        follow = true;
-    }
-    // B: from a group back to the list of groups; false when already there (the page closes).
-    bool Back()
-    {
-        if (group < 0) return false;
-        ShowGroups(group);
-        return true;
+        while (selected < (int)items.size() && !items[selected].key) selected++;
     }
     std::string Stored(const std::string& key) const
     {
@@ -740,7 +665,12 @@ struct SettingsPage
     void Move(int d)
     {
         follow = true;
-        if (selected + d >= 0 && selected + d < (int)items.size()) selected += d;
+        for (int i = selected + d; i >= 0 && i < (int)items.size(); i += d)
+            if (items[i].key)
+            {
+                selected = i;
+                return;
+            }
     }
     // The chosen option's next (d 1) or previous (d -1) value, written to the file. Returns its
     // key, or nullptr.
@@ -748,11 +678,6 @@ struct SettingsPage
     {
         if (selected < 0 || selected >= (int)items.size() || !items[selected].key) return nullptr;
         const Setting& s = items[selected];
-        if (!strncmp(s.key, "!group", 6))
-        {
-            if (d > 0) Enter(atoi(s.key + 6));
-            return nullptr;
-        }
         if (s.key[0] == '!') return s.key; // (done by the caller)
         const int n = (int)s.values.size();
         const int i = ValueIndex(s);
@@ -783,7 +708,7 @@ struct SettingsPage
         c.Fill(0, 0, c.w, c.h, th.bg);
         c.Fill(0, 0, c.w, 22 * s, th.band);
         c.Fill(0, 22 * s, c.w, th.bandLineH * s, th.bandLine);
-        const std::string title = group < 0 ? "SETTINGS" : std::string("SETTINGS: ") + SettingsGroups()[group].name;
+        const std::string title = "SETTINGS";
         c.Text((c.w - Canvas::TextWidth(title, s + 1)) / 2, 6 * s, title, s + 1, th.title);
         const int width = std::min(c.w - 24 * s, 100 * 6 * ts);
         const int x = (c.w - width) / 2;
@@ -820,7 +745,7 @@ struct SettingsPage
         {
             const Line& l = out[i];
             if (l.name) rows.push_back({ l.item, y });
-            const bool sel = l.item == selected && l.item >= 0;
+            const bool sel = l.item == selected && l.item >= 0 && items[l.item].key;
             if (l.name)
             {
                 if (sel) c.Fill(x - 4 * ts, y - 2 * ts, width + 8 * ts, lineH, th.tile);
@@ -828,8 +753,7 @@ struct SettingsPage
                 c.Text(x, y, l.text, ts, info ? th.hint : sel ? th.nameSel : th.subSel);
                 if (!l.value.empty())
                 {
-                    const bool group = !strncmp(items[l.item].key, "!group", 6);
-                const std::string v = sel && !group ? "< " + l.value + " >" : l.value;
+                    const std::string v = sel ? "< " + l.value + " >" : l.value;
                     c.Text(x + width - Canvas::TextWidth(v, ts), y, v, ts, sel ? th.nameSel : th.name);
                 }
             }

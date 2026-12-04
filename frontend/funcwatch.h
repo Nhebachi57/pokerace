@@ -145,6 +145,29 @@ public:
         melonDS::SsrWatch.User = this;
     }
 
+    // Watching beside another watcher already attached (SoulSilver's and HeartGold's recompiler
+    // probes, runtime/recomp_rt.cpp, which their layouts need) instead of in its place: one bitmap
+    // for both, and its hook called first for the addresses it watches.
+    void AttachAfter(melonDS::NDS& nds, const std::vector<std::string>& names)
+    {
+        Prev = melonDS::SsrWatch;
+        Attach(nds, names);
+        if (!Prev.Hook) return;
+        Merged = names.empty() ? Bitmap : JitBitmap;
+        const uint32_t bits = (Prev.End - Prev.Base) >> 1;
+        for (uint32_t byte = 0; Prev.Bitmap && byte <= bits / 8; byte++)
+            for (int b = 0; b < 8 && Prev.Bitmap[byte]; b++)
+            {
+                const uint32_t addr = Prev.Base + ((byte * 8 + b) << 1);
+                if (!(Prev.Bitmap[byte] & (1 << b)) || addr - Base >= End - Base) continue;
+                const uint32_t bit = (addr - Base) >> 1;
+                Merged[bit >> 3] |= 1 << (bit & 7);
+            }
+        melonDS::SsrWatch.Bitmap = Merged.data();
+        melonDS::SsrWatch.Hook = &FuncWatch::ChainHook;
+        fprintf(stderr, "[funcwatch] beside the watch already there\n");
+    }
+
     void NextFrame() { Frame++; }
     uint32_t CurrentFrame() const { return Frame; }
 
@@ -157,6 +180,17 @@ public:
     bool Ran(int f, unsigned frames) const { return f >= 0 && Last[f] && Last[f] + frames >= Frame; }
     bool Ran(const std::string& name, unsigned frames) const { return Ran(Find(name), frames); }
     uint32_t LastFrame(int f) const { return f >= 0 ? Last[f] : 0; }
+    // True if function `f` is in memory now: its overlay loaded (its first bytes there).
+    bool Loaded(int f) const
+    {
+        if (f < 0) return false;
+        const Func& fn = Funcs[f];
+        if (!fn.check) return true;
+        if (fn.addr < 0x02000000) return false; // (as Hit: an overlay's first bytes are checked in main RAM)
+        uint32_t mem;
+        memcpy(&mem, &Nds->MainRAM[fn.addr & Nds->MainRAMMask], 4);
+        return mem == fn.first;
+    }
     const Func& Get(int f) const { return Funcs[f]; }
     size_t Count() const { return Funcs.size(); }
 
@@ -173,6 +207,14 @@ private:
     static constexpr uint32_t Base = 0x01FF8000, End = 0x02400000;
 
     static void JitHook(void* user, uint32_t addr, bool thumb) { static_cast<FuncWatch*>(user)->Hit(addr, thumb); }
+    static void ChainHook(void* user, uint32_t addr, bool thumb)
+    {
+        FuncWatch* w = static_cast<FuncWatch*>(user);
+        if (w->Prev.Test(addr)) w->Prev.Hook(w->Prev.User, addr, thumb);
+        w->Hit(addr, thumb);
+    }
+    melonDS::SsrWatchState Prev; // the watcher this one is beside (AttachAfter)
+    std::vector<uint8_t> Merged; // its bitmap and this one's
 
     void Hit(uint32_t addr, bool thumb)
     {

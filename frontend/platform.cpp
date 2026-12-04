@@ -12,6 +12,7 @@
 #include "SPI_Firmware.h"
 #include "SsrThreads.h"
 #include "host.h"
+#include "mp_wifi.h"
 #ifdef __ANDROID__
 #include <dlfcn.h>
 #endif
@@ -178,7 +179,8 @@ void WriteNDSSave(const u8* savedata, u32 savelen, u32, u32, void*)
     Host::SaveDirty(savedata, savelen);
 }
 void WriteGBASave(const u8*, u32, u32, u32, void*) {}
-void WriteFirmware(const Firmware&, u32, u32, void*) {}
+// (The firmware is kept only for PokeRace's Wi-Fi, frontend/mp_wifi.h: its Nintendo WFC settings.)
+void WriteFirmware(const Firmware& firmware, u32, u32, void*) { MpWifi::SaveFirmware(firmware); }
 void WriteDateTime(int, int, int, int, int, int, void*) {}
 
 void MP_Begin(void*) {}
@@ -190,8 +192,7 @@ int MP_SendReply(u8*, int, u64, u16, void*) { return 0; }
 int MP_SendAck(u8*, int, u64, void*) { return 0; }
 int MP_RecvHostPacket(u8*, u64*, void*) { return 0; }
 u16 MP_RecvReplies(u8*, u64, u16, void*) { return 0; }
-int Net_SendPacket(u8*, int, void*) { return 0; }
-int Net_RecvPacket(u8*, void*) { return 0; }
+// (Net_SendPacket and Net_RecvPacket, the DS's Wi-Fi: frontend/mp_wifi.cpp.)
 
 void Camera_Start(int, void*) {}
 void Camera_Stop(int, void*) {}

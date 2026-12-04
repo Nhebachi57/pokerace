@@ -88,3 +88,23 @@ GustyRain_FadeOut            WEATHER_STORM_EndFade                ov026  021ef18
 Sandstorm_Main               WEATHER_SANDSTORM_Run                ov027  021ee888  exact
 Sandstorm_FadeIn             WEATHER_SANDSTORM_BeginParticles     ov027  021ee7a4  align0.98
 Sandstorm_FadeOut            WEATHER_SANDSTORM_EndFade            ov027  021ee908  exact
+#
+# PokeRace (frontend/mp_game.h, mp_gen5.h) watches these, matched by match_bw2.py and each checked
+# by hand against Black 2's: the same arguments in the same registers, the same offsets read.
+# FieldEncount_CreateWildPkm: FIELD_ENCOUNT_InitWildPokemon takes (pkm, manager, param) as Black
+# 2's does, the species at param+0 and the form at +5 (its shiny lock at +6 has no "forced" value
+# in Black, so the wheel's shiny is Black 2's only). CheckPassPowerDepletedEvent: Black's Pass
+# Power check, FIELD_EVENT_CHECK_CreateGPowerExpireEvent(gsys), is the one call of the field's
+# event check made only while the player is idle (FIELD_EVENT_CHECK_CheckGridEvents), as Black 2's
+# CheckFunfestMissionEvent is: the Teleport malus's moment. EventMapChangeTeleport_Create: Black's
+# EVENT_MAPCHANGE_CreateSituationWarpEvent(gsys), the warp to the last Pokemon Center the same way.
+BtlSetup_SetWildNormal       BTL_SETUP_SetupWild                  main   0201347c  exact
+FieldEncount_CreateWildPkm   FIELD_ENCOUNT_InitWildPokemon        ov021  021a96b8  align0.58
+s0104_PokePartyRecoverAll    SCRCMD_PROC_HealParty                ov010  0215b5a8  align1.00
+CheckPassPowerDepletedEvent  FIELD_EVENT_CHECK_CreateGPowerExpireEvent ov021  0218aca8  align0.94
+IsPokeBallTargetHiding       BTL_CLIENT_IsLoneFoeSemiInvulnerable ov093  021ceffc  exact
+EventGameClear_Create        EVENT_GAMECLEAR_Create               ov010  0215f8a8  align0.82
+StatusRcv_CanUseItem         PLIST_DEMO_CheckItemUsable           ov091  021bdd78  align0.75
+PokeList_SubFromBag          POKELIST_RemoveBagItem               ov091  021ba670  align0.80
+UseBagItem                   BTL_SERVER_FLOW_ProcBagItemUse       ov093  021cb730  align0.99
+EventMapChangeTeleport_Create EVENT_MAPCHANGE_CreateSituationWarpEvent ov020  02184f40  align0.96

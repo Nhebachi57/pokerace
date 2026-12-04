@@ -18,6 +18,10 @@ struct SsrWatchState
     u32 Base = 0, End = 0;
     void (*Hook)(void* user, u32 addr, bool thumb) = nullptr;
     void* User = nullptr;
+    // True while the JIT's dispatcher calls Hook, between two blocks: every register is in R[]
+    // then. (A jump through a register also calls it from the JIT's own code, ARM::JumpTo, where
+    // a register may still be held by the block; the interpreter keeps them all in R[].)
+    bool Between = false;
 
     bool Test(u32 addr) const
     {

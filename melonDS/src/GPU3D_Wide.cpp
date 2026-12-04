@@ -188,12 +188,14 @@ struct WideAccess
         Wide.Front = b.Pixels;
         Wide.FrontW = b.W;
         Wide.FrontH = b.H;
+        Wide.FrontDepth = b.OnGpu && WideGpuCurrent ? WideGpuCurrent->Depth(Next, Wide.FrontDepthW) : nullptr;
         Wide.FrontSerial++;
         Next = (Next + 1) % 3;
     }
     static void ReleaseGpu()
     {
         Wait();
+        Wide.FrontDepth = nullptr;
         for (WideBuffer& b : Bufs)
         {
             if (!b.OnGpu) continue;

@@ -17,6 +17,7 @@
 */
 
 #include "SsrProf.h" // ssrecomp
+#include "SsrAudio.h" // ssrecomp
 #include <stdio.h>
 #include <string.h>
 #include <cmath>
@@ -462,6 +463,7 @@ T SPUChannel::FIFO_ReadData()
 
 void SPUChannel::Start()
 {
+    if (SsrAudio::OnChannelStart) SsrAudio::OnChannelStart(&NDS, Num); // ssrecomp
     Timer = TimerReload;
 
     if (((Cnt >> 29) & 0x3) == 3)
@@ -859,10 +861,16 @@ void SPU::Mix(u32 spucycles)
 
     if (Cnt & (1<<15))
     {
-        s32 ch0 = Channels[0].DoRun(spucycles);
-        s32 ch1 = Channels[1].DoRun(spucycles);
-        s32 ch2 = Channels[2].DoRun(spucycles);
-        s32 ch3 = Channels[3].DoRun(spucycles);
+        // ssrecomp: muted channels run unheard, the music's at its volume (SsrAudio.h), in the capture too.
+        const auto run = [&](int i) {
+            s32 v = Channels[i].DoRun(spucycles);
+            if ((SsrAudio::MuteMask >> i) & 1) return s32(0);
+            return (SsrAudio::MusicMask >> i) & 1 ? (s32)((s64)v * SsrAudio::MusicGain >> 8) : v;
+        };
+        s32 ch0 = run(0);
+        s32 ch1 = run(1);
+        s32 ch2 = run(2);
+        s32 ch3 = run(3);
 
         // TODO: addition from capture registers
         Channels[0].PanOutput(ch0, left, right);
@@ -875,7 +883,7 @@ void SPU::Mix(u32 spucycles)
         {
             SPUChannel* chan = &Channels[i];
 
-            s32 channel = chan->DoRun(spucycles);
+            s32 channel = run(i);
             chan->PanOutput(channel, left, right);
         }
 

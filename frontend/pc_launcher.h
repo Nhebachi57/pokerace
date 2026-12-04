@@ -15,8 +15,6 @@ bool Start(int& argc, char**& argv);
 // Whether the game was chosen from the list, so that QUIT in the pause menu goes back to it;
 // ChangeGame asks for that, and Finish (last thing in main) then starts the program again.
 bool CanChangeGame();
-// The chosen game's name (e.g. "Pokemon Black 2"), for the window's title; empty without the list.
-const char* GameName();
 void ChangeGame();
 void Finish();
 }

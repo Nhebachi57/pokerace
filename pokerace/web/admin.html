@@ -1,0 +1,1117 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PokéRace · Organisation</title>
+<link rel="stylesheet" href="/theme.css">
+<style>
+  main { max-width: 800px; margin: 0 auto; }
+  #raceLog .log { max-height: 480px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  .row > div { flex: 1 1 160px; min-width: 0; }
+  /* (On a phone: a long choice, the Mutateur's lean, no wider than its box, and the wide tables,
+     the players', scrolled inside their card, so the page keeps the phone's width.) */
+  select { max-width: 100%; }
+  @media (max-width: 600px) { table { display: block; overflow-x: auto; } }
+  .clock { margin: 8px 0 0; font: 500 56px/1 var(--pixel); font-variant-numeric: tabular-nums; }
+  #msg { min-height: 1.5em; margin-top: 12px; }
+  #msg.bad, #eventsMsg.bad { color: var(--bad); } #msg.ok, #eventsMsg.ok { color: var(--ok); }
+  table { width: 100%; }
+  tr.off > td:not(:last-child) { opacity: .5; }
+  tr.off input { opacity: .5; cursor: not-allowed; }
+  td, th { padding: 8px 4px; text-align: left; border-top: 1px solid var(--line); }
+  th { border-top: none; }
+  #cases .map-zoom { margin-top: 16px; }
+  .spin { min-height: 1.5em; margin-top: 12px; font-weight: 600; }
+  .odds { overflow-x: auto; }
+  .odds .kind { font-size: 13px; font-weight: 600; }
+  .odds .kind.bonus { color: var(--ok); } .odds .kind.malus { color: var(--bad); }
+  .odds input:not([type=checkbox]) { width: 84px; }
+  .odds .pct { color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .top { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; }
+  nav.anchors { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: -8px 0 24px; font-size: 14px; }
+  nav.anchors a { color: var(--ink-2); text-decoration: none; }
+  nav.anchors a:hover { color: var(--ink); text-decoration: underline; }
+  section.card { scroll-margin-top: 16px; }
+  .duel { margin-top: 16px; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--raised); }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1>PokéRace · Organisation</h1>
+    <button class="sound" id="sound" type="button"></button>
+  </div>
+  <p class="sub">Pilote la course : épisodes, joueurs et duels, règles, roue et carte. Les jeux se figent pendant une pause et à la fin d'un épisode ; pendant une pause bug, le chrono s'arrête mais les jeux tournent.</p>
+  <nav class="anchors" aria-label="Sections de la page">
+    <a href="#course">Course</a><a href="#joueurs">Joueurs & duels</a><a href="#mutateur">Mutateur</a><a href="#roue">Roue</a><a href="#cases">Cases & carte</a>
+  </nav>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <label for="room">Salle</label>
+        <input id="room" name="race-room" list="rooms" value="RACE1" maxlength="12" autocomplete="off" spellcheck="false">
+        <datalist id="rooms"></datalist>
+      </div>
+      <div>
+        <label for="key">Clé d'organisation <span class="state">(vide sur le PC du serveur, ou une fois la clé entrée sur cet appareil)</span></label>
+        <!-- ("new-password": a browser then fills neither this nor the room with a saved login.) -->
+        <input id="key" name="organiser-key" type="password" autocomplete="new-password">
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="course">
+    <h2 style="font-size:16px;margin:0 0 4px">Course</h2>
+    <div class="state" id="state">—</div>
+    <div class="clock" id="clock">20:00</div>
+    <div id="clockBar"></div>
+    <p class="finish-line" id="winner" hidden></p>
+    <p class="event-line" id="eventNow" hidden></p>
+    <div class="ongoing" id="ongoing" hidden></div>
+    <div class="controls">
+      <button class="main" id="start">Lancer l'épisode</button>
+      <button id="pause">Pause</button>
+      <button id="bug" title="Arrête le chrono sans figer les jeux ni rien remettre à zéro : les joueurs jouent librement (pour s'ajouter en ami, régler un souci…). « Pause » fige les jeux, « Reprendre » relance le chrono.">Pause bug</button>
+      <button id="reset">Remise à zéro</button>
+      <button id="endGame">Finir la partie</button>
+    </div>
+    <p class="state" style="margin:8px 0 0">Le serveur garde la partie même éteint (course, inventaires, morts, journal…), jusqu'à « Finir la partie ». Relancé, il la remet en pause : relance l'épisode quand tout le monde est revenu.</p>
+    <div class="row" style="margin-top:12px">
+      <div>
+        <label for="minutes">Durée d'un épisode (minutes)</label>
+        <input id="minutes" type="number" min="1" max="180" value="20">
+      </div>
+      <div style="flex:0 0 auto"><button id="setMinutes">Régler</button></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div style="flex:0 1 120px">
+        <label for="setEp">Épisode</label>
+        <input id="setEp" type="number" min="1" max="999" value="1">
+      </div>
+      <div style="flex:0 1 160px">
+        <label for="setLeft">Temps restant (min:s)</label>
+        <input id="setLeft" value="20:00" placeholder="12:34" inputmode="numeric" autocomplete="off">
+      </div>
+      <div style="flex:0 0 auto"><button id="setPosition">Mettre la course ici</button></div>
+    </div>
+    <p class="state" style="margin:6px 0 0">Pour corriger le chrono (après un redémarrage, le serveur reprend seul où vous en étiez). Un épisode en cours continue depuis là ; sinon la course attend en pause que tu la relances.</p>
+    <div id="msg"></div>
+  </section>
+
+  <section class="card" id="joueurs">
+    <h2 style="font-size:16px;margin:0 0 8px">Joueurs & duels</h2>
+    <table><tbody id="players"><tr><td class="state">Aucun joueur connecté.</td></tr></tbody></table>
+    <div id="duels"></div>
+    <h3 style="font-size:15px;margin:16px 0 4px">Camps · GAME OVER et nouvelle partie</h3>
+    <p class="state" style="margin:0 0 6px">En Nuzlocke, un camp (une équipe en 2v2, un joueur seul en 1v1) dont tous les Pokémon sont morts passe en GAME OVER : ses jeux se figent sous un bandeau jusqu'à ce qu'il recommence sur une autre ROM. Une sauvegarde vierge le remet à zéro toute seule si « Nouvelle partie détectée » est coché (Mutateur). « Annuler le GAME OVER » relance ses jeux, les Pokémon morts le restent ; « Remettre le camp à zéro » efface son Nuzlocke (Pokémon, zones, morts) pour une nouvelle partie : fais-le quand ils ont lancé leur nouvelle ROM, car une ancienne partie encore chargée compte comme d'avant la course (son équipe est mise K.O.).</p>
+    <div id="camps"></div>
+    <div id="wheelHost"></div>
+    <h3 style="font-size:15px;margin:16px 0 0">Journal de la course</h3>
+    <p class="state" style="margin:4px 0 0">Toute la course, les lignes de tous les joueurs. Chaque joueur voit les siennes sur sa page.
+      <label>Voir : <select id="logWho"><option value="">tout le monde</option></select></label>
+      <select id="logKind" aria-label="Quelles lignes"><option value="">tout</option><option value="play">roue et événements</option></select></p>
+    <div id="raceLog" class="state">Rien pour l'instant.</div>
+  </section>
+
+  <section class="card" id="mutateur">
+    <h2 style="font-size:16px;margin:0 0 4px">Mutateur · règles de la course</h2>
+    <p class="state" style="margin:0 0 10px">Modifiable à tout moment, même en pleine partie : un changement compte tout de suite, et les morts déjà comptées restent (la remise à zéro de la course les efface). Le site suit les règles et les impose dans les jeux.</p>
+    <div class="row">
+      <div>
+        <label for="mode">Mode</label>
+        <select id="mode">
+          <option value="classic">Classique</option>
+          <option value="nuzlocke">Nuzlocke</option>
+          <option value="nuzlocke_soullink">Nuzlocke Soul-Link</option>
+        </select>
+      </div>
+      <div>
+        <label for="format">Format</label>
+        <select id="format">
+          <option value="1v1">1v1 · chacun pour soi</option>
+          <option value="2v2">2v2 · deux équipes de deux</option>
+        </select>
+      </div>
+      <div style="flex:0 1 170px">
+        <label for="catchUp">Cases de rattrapage</label>
+        <input id="catchUp" type="number" min="0" max="10" value="3">
+      </div>
+      <div style="flex:0 1 170px">
+        <label for="episodeTiles">Cases à chaque épisode</label>
+        <input id="episodeTiles" type="number" min="0" max="10" value="0">
+      </div>
+      <div style="flex:0 1 200px" id="leashBox">
+        <label for="leash">Laisse Soul-Link (cases, 0 : aucune)</label>
+        <input id="leash" type="number" min="0" max="640" step="8" value="96">
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div>
+        <label for="speed">Vitesse du jeu (pour tout le monde)</label>
+        <select id="speed">
+          <option value="3">×3 : le jeu tourne trois fois plus vite</option>
+          <option value="2">×2 : le jeu tourne deux fois plus vite</option>
+          <option value="1">×1 : vitesse normale</option>
+        </select>
+        <label for="lean">Roue selon l'avance et le retard (l'écart d'avancée avec la moyenne de la salle)</label>
+        <select id="lean">
+          <option value="0">Coupée : mêmes chances pour tous</option>
+          <option value="0.5">Douce : 10 points d'avance = 5 points de chances de bonus en moins</option>
+          <option value="1.25">Normale : 10 points d'avance = 12,5 points de chances de bonus en moins</option>
+          <option value="2">Forte : 10 points d'avance = 20 points de chances de bonus en moins</option>
+          <option value="3">Très forte : 10 points d'avance = 30 points de chances de bonus en moins</option>
+        </select>
+        <label for="visibility">Qui voit qui dans le jeu</label>
+        <select id="visibility">
+          <option value="teams">Par équipe : coéquipiers visibles, adversaires cachés</option>
+          <option value="all">Tout le monde se voit</option>
+        </select>
+      </div>
+      <div style="flex:0 1 auto">
+        <label><input id="wheelOn" type="checkbox" checked> Roue en fin d'épisode</label>
+        <label><input id="eventsOn" type="checkbox" checked> Cases événements (et rattrapage, cases à chaque épisode)</label>
+        <label><input id="duelPause" type="checkbox" checked> Mode combat : pendant un duel, chrono arrêté et seuls les duellistes jouent</label>
+        <label><input id="recapOn" type="checkbox" checked> Bilan de fin d'épisode : une ligne par joueur dans le journal (badges, niveau max, morts de l'épisode ; jamais sa position sur la carte)</label>
+        <label><input id="stockOn" type="checkbox" checked> Inventaire : Bouclier, Miroir et Blizzard gagnés vont sur la page Joueur, le joueur choisit quand les utiliser (Joker, Sabotage, Échange, Espion et Deuxième chance y vont toujours)</label>
+        <label><input id="missionsOn" type="checkbox" checked> Missions secrètes : à chaque épisode, un objectif que seul le joueur voit sur sa page, un détour tiré pour être faisable dans l'épisode (aller dans une ville ou sur une route à sa portée, monter son Pokémon le plus faible, attraper un Pokémon sur une route proche hors Nuzlocke) ; réussi, un bonus</label>
+        <div class="row" style="margin:4px 0 8px 22px">
+          <div style="flex:0 1 230px">
+            <label for="legendStreak">Légendaire au bout de (missions d'affilée, 0 : jamais)</label>
+            <input id="legendStreak" type="number" min="0" max="10" value="4">
+          </div>
+          <div style="flex:0 1 200px">
+            <label for="legendChoices">Légendaires au choix</label>
+            <input id="legendChoices" type="number" min="2" max="6" value="3">
+          </div>
+        </div>
+        <label><input id="revengeOn" type="checkbox" checked> Vengeance du dernier : à chaque fin d'épisode, le moins avancé choisit sur sa page le malus du plus avancé (parmi 3)</label>
+        <label><input id="betsOn" type="checkbox" checked> Paris et primes : parier sur le prochain badge, mettre une prime sur un adversaire (à partir de 3 joueurs en 1v1, jamais en 2v2 ; pas de prime pour un malus envoyé par son propre camp), avec l'argent du jeu</label>
+        <label><input id="sameTime" type="checkbox" checked> Même heure pour tous : l'heure du jeu (jour, nuit, donc les Pokémon sauvages et certaines évolutions) est celle de ton PC chez tout le monde</label>
+        <label><input id="locksOn" type="checkbox" checked> Anti-triche : pas d'avance rapide ni de sauvegarde d'état, jeu figé si la connexion coupe, temps de jeu hors course signalé ici</label>
+        <label><input id="newSaveOn" type="checkbox" checked> Nouvelle partie détectée : une sauvegarde vierge (moins de 10 minutes de jeu, aucun badge) remet le Nuzlocke de son joueur à zéro et lève le GAME OVER de son camp ; décoché, c'est toi qui remets le camp à zéro (Joueurs & duels)</label>
+      </div>
+    </div>
+    <p class="state" style="margin:6px 0 0">Par équipe : en 1v1 personne ne voit personne. Sur la roue, « Voit l'équipe adverse » (bonus) et « Coéquipiers invisibles » (gage) durent un épisode de jeu ; ils sont retirés de la roue quand tout le monde se voit, et le gage en 1v1. La roue décochée ne tourne plus d'elle-même (le bouton de chaque joueur reste).</p>
+    <p class="state" id="modeHelp" style="margin:10px 0 0"></p>
+    <p class="state" id="catchUpHelp" style="margin:6px 0 0">Rattrapage : au lancement de chaque épisode, ce nombre de cases bonus (que des bonus) par joueur, à portée du joueur ou de l'équipe la moins avancée (les badges, puis les niveaux de l'équipe). 0 : pas de rattrapage.</p>
+    <p class="state" id="leashHelp" style="margin:6px 0 0">Laisse Soul-Link : deux coéquipiers ne peuvent pas s'éloigner de plus de ce nombre de cases (96 : environ 3 cartes, la route ou la ville voisine, pas l'arène suivante en solo). Au-delà, le plus avancé des deux est gelé jusqu'à ce que l'autre le rejoigne, même s'ils ne se voient pas ; à 80 %, les deux sont prévenus. Entre 32 et 640, 0 la coupe.</p>
+    <p class="state" id="episodeTilesHelp" style="margin:6px 0 0">Cases à chaque épisode : au lancement de chaque épisode, ce nombre de cases événements (bonus ou malus) par joueur, à portée de chacun, après celles du rattrapage. 0 : seulement celles que tu poses.</p>
+    <table id="teamsTable" style="margin-top:10px"><thead><tr><th>Joueur</th><th>Équipe</th></tr></thead><tbody id="teams"></tbody></table>
+    <h3 style="font-size:15px;margin:18px 0 6px">Événements aléatoires</h3>
+    <div class="row">
+      <div style="flex:0 1 170px">
+        <label for="eventChance">Chance d'un événement (%)</label>
+        <input id="eventChance" type="number" min="0" max="100" value="50">
+      </div>
+      <div style="flex:0 1 170px">
+        <label for="madChance">Épisode fou (%)</label>
+        <input id="madChance" type="number" min="0" max="100" value="10">
+      </div>
+      <div style="flex:0 1 170px">
+        <label for="madMinutes">Il change toutes les (min)</label>
+        <input id="madMinutes" type="number" min="1" max="30" value="2">
+      </div>
+      <div style="flex:0 1 170px">
+        <label for="bipolarChance">Épisode bipolaire (%)</label>
+        <input id="bipolarChance" type="number" min="0" max="100" value="10">
+      </div>
+    </div>
+    <p class="state" style="margin:6px 0 0">À chaque épisode : un événement pour tout le monde, pendant tout l'épisode, avec cette chance. L'épisode fou en tire un nouveau toutes les X minutes à la place du précédent (il ne s'annonce qu'au deuxième) ; l'épisode bipolaire en lance 4 en même temps ; les deux ensemble : 4 qui changent toutes les X minutes. Un événement déjà sorti ne revient qu'une fois tous les autres sortis. Poids : la part de chaque événement (0 : jamais) ; « Chance » : sa chance quand un événement tombe. Un événement grisé ne peut pas sortir dans cette salle. « Déclencher » le lance tout de suite, pendant l'épisode en cours.</p>
+    <table style="margin-top:8px"><thead><tr><th>Événement</th><th>Ce qu'il fait</th><th>Poids</th><th>Chance</th><th></th></tr></thead><tbody id="randomEvents"></tbody></table>
+    <div class="controls">
+      <button class="main" id="saveRules">Enregistrer les règles</button>
+      <span class="state" id="rulesNow"></span>
+    </div>
+  </section>
+
+  <section class="card" id="roue">
+    <h2 style="font-size:16px;margin:0 0 4px">Roue · chances de chaque case</h2>
+    <p class="state" style="margin:0 0 10px">Une seule roue, bonus et malus ensemble. Un poids par case : plus il est grand, plus sa case est large et plus elle sort souvent ; 0 la retire. Les gains suivent les badges du joueur qui tourne la roue (plus d'argent, de meilleurs objets) : choisis un palier pour voir ce qu'elle donne. Les cases événements ont leurs propres chances (section Cases événements). Une case grisée ne peut pas sortir dans cette salle : la raison est écrite dessous.</p>
+    <div class="row" style="margin-bottom:8px">
+      <div style="flex:0 1 220px"><label for="showTier">Gains pour</label><select id="showTier"></select></div>
+    </div>
+    <div class="odds">
+      <table><thead><tr><th>Type</th><th>Case</th><th>Poids</th><th>Chance</th></tr></thead><tbody id="odds"></tbody></table>
+    </div>
+    <div class="controls">
+      <button class="main" id="saveOdds">Enregistrer les chances</button>
+      <button id="resetOdds">Chances d'origine</button>
+    </div>
+    <div id="missionOddsBox">
+      <h3 style="font-size:15px;margin:18px 0 6px">Bonus d'une mission réussie</h3>
+      <p class="state" style="margin:0 0 8px">Ce que gagne un joueur qui réussit sa mission secrète : un bonus de la roue, tiré avec ces poids (0 : jamais), aux gains de ses badges. Série : réussie plusieurs épisodes d'affilée, la 2e donne les gains d'un palier au-dessus, la 3e de deux paliers, la 4e de deux paliers et doublés ; au bout de la série réglée dans le Mutateur (4 par défaut), et seulement là, le choix d'un Pokémon légendaire (au niveau de son meilleur Pokémon, sur sa page Joueur ; en Soul-Link utilisable une fois que le coéquipier a le sien), puis la série repart de zéro ; une mission ratée la remet à zéro. Une case grisée ne peut pas sortir dans cette salle.</p>
+      <div class="odds">
+        <table><thead><tr><th>Type</th><th>Case</th><th>Poids</th><th>Chance</th></tr></thead><tbody id="missionOdds"></tbody></table>
+      </div>
+      <div class="controls">
+        <button class="main" id="saveMissionOdds">Enregistrer les bonus des missions</button>
+        <button id="resetMissionOdds">Bonus d'origine</button>
+      </div>
+      <p id="missionMsg" role="status"></p>
+    </div>
+    <div id="raresBox">
+      <h3 style="font-size:15px;margin:18px 0 6px">Pokémon rares</h3>
+      <p class="state" style="margin:0 0 8px">Ceux que font apparaître la Rencontre rare (roue, cases, enchères) et l'événement Migration : un au hasard dans la liste du jeu du joueur, à la place du prochain Pokémon sauvage, à son niveau. Une liste par jeu, qui compte dès la prochaine rencontre rare (les jeux d'avant gardent la leur). Toi seul peux la changer.</p>
+      <div class="row">
+        <div style="flex:0 1 260px"><label for="raresGame">Jeu</label><select id="raresGame"></select></div>
+        <div style="flex:1 1 220px"><label for="raresAdd">Ajouter un Pokémon (nom ou numéro)</label>
+          <input id="raresAdd" list="raresNames" autocomplete="off" spellcheck="false"><datalist id="raresNames"></datalist></div>
+        <div style="flex:0 0 auto;align-self:end"><button id="raresAddBtn" type="button">Ajouter</button></div>
+      </div>
+      <div class="rare-list" id="raresList" aria-live="polite"></div>
+      <div class="controls">
+        <button class="main" id="saveRares">Enregistrer la liste</button>
+        <button id="resetRares">Liste d'origine</button>
+      </div>
+      <p id="raresMsg" role="status"></p>
+    </div>
+  </section>
+
+  <section class="card" id="cases">
+    <h2 style="font-size:16px;margin:0 0 8px">Cases événements</h2>
+    <p class="state" style="margin:0 0 10px">« Tirer au hasard » les partage entre les joueurs, chacune là où l'un d'eux peut marcher avant la fin de l'épisode (tout le suivant, s'il n'a pas commencé). Clique sur la carte pour en poser une toi-même (+ et − pour zoomer, glisse pour te déplacer). Elles ne marchent que pendant un épisode, une fois chacune, et toi seul les vois : les joueurs doivent les trouver. En jaune avec un +, les cases bonus du rattrapage.</p>
+    <div class="row">
+      <div style="flex:0 0 120px"><label for="count">Nombre</label><input id="count" type="number" min="1" max="60" value="10"></div>
+      <div style="flex:0 0 auto"><button id="scatter">Tirer au hasard</button></div>
+      <div style="flex:0 0 auto"><button id="clear">Tout retirer</button></div>
+    </div>
+    <p id="eventsMsg" role="status"></p>
+    <h3 style="font-size:15px;margin:14px 0 6px">Chances des surprises des cases</h3>
+    <p class="state" style="margin:0 0 8px">Ce que donne une case quand un joueur marche dessus : les mêmes cases que la roue, avec leurs propres poids (0 : jamais). Les cases de rattrapage ne tirent que parmi les bonus. Une case grisée ne peut pas sortir dans cette salle.</p>
+    <div class="odds">
+      <table><thead><tr><th>Type</th><th>Case</th><th>Poids</th><th>Chance</th></tr></thead><tbody id="tileOdds"></tbody></table>
+    </div>
+    <div class="controls">
+      <button class="main" id="saveTileOdds">Enregistrer les chances des cases</button>
+      <button id="resetTileOdds">Chances d'origine</button>
+    </div>
+    <div class="controls" id="lapseRow" hidden>
+      <button id="lapse">Revoir le timelapse de l'épisode</button>
+      <span class="state" id="lapseNote" role="status"></span>
+    </div>
+    <canvas id="map" class="map"></canvas>
+    <p class="legend" id="tileLegend"></p>
+  </section>
+
+  <section class="card" id="carte">
+    <h2 style="font-size:16px;margin:0 0 8px">Carte officielle</h2>
+    <p class="state" style="margin:0 0 10px">Avec ta ROM sur le serveur (<code>--roms</code>), la Carte du jeu s'affiche toute seule, déjà calée : rien à faire. Tu peux aussi envoyer ta propre image (elle reste sur ce PC), puis la caler : clique sur chaque ville proposée, au moins deux (plus il y en a, plus c'est précis), et termine.</p>
+    <label id="ownMapRow" hidden><input id="ownMap" type="checkbox"> Utiliser ma propre image (calée à la main) au lieu de la Carte du jeu</label>
+    <div class="row">
+      <div><label for="image">Image (PNG, JPEG ou WebP, 8 Mo au plus)</label><input id="image" type="file" accept="image/png,image/jpeg,image/webp"></div>
+      <div style="flex:0 0 auto"><button id="upload">Envoyer l'image</button></div>
+    </div>
+    <div class="controls">
+      <button id="calibrate">Caler la carte</button>
+      <button id="skip" disabled>Passer cette ville</button>
+      <button id="finish" disabled>Terminer le calage</button>
+    </div>
+    <div id="calMsg" class="spin"></div>
+  </section>
+</main>
+<!-- (driver.js: the wheel's slots' details, a popover over their row; the page works without it.) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css">
+<script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js"></script>
+<script src="/race.js"></script>
+<script src="/map.js"></script>
+<script src="/wheel.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+document.querySelector("main").prepend(pagesMenu("/admin"));
+// The wheels: what the relay has (labels, odds), the organiser's odds being edited, the last spin.
+const adminWheels = new RaceWheel();
+$("wheelHost").appendChild(adminWheels.el);
+let wheelInfo = null, draft = null, lastSpins = [], showTier = 0, tileDraft = null, missionDraft = null;
+// (A wheel the organiser clicks: its player's game gets its effect at once.)
+adminWheels.onStop = spin => api("/api/wheelstop", { room: room(), player: spin.player });
+function soundButton() { $("sound").textContent = WheelSound.on ? "Son de la roue : activé" : "Son de la roue : coupé"; $("sound").dataset.on = WheelSound.on ? 1 : 0; }
+$("sound").onclick = () => { WheelSound.set(!WheelSound.on); soundButton(); };
+soundButton();
+const STATES = { idle: "Pas commencé", running: "En cours", paused: "En pause", over: "Épisode terminé" };
+let race = null, fetchedAt = 0;
+
+try { $("key").value = sessionStorage.getItem("pokerace-key") || ""; } catch (e) {}
+$("key").addEventListener("change", () => { try { sessionStorage.setItem("pokerace-key", $("key").value); } catch (e) {} });
+
+function room() { return $("room").value.trim().toUpperCase(); }
+function say(text, ok, where = "msg") { $(where).textContent = text; $(where).className = ok ? "ok" : "bad"; }
+function mmss(ms) { const s = Math.max(0, Math.ceil(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }
+
+// What is under way and can be taken back (server.py, Hub.stop): the episode's events, the players'
+// lasting maluses. Built again only when it changes (a minute left less, at most), so that a button
+// is not replaced under the click.
+let ongoingKey = "";
+function ongoing(r) {
+  const rows = [...(r && r.event ? r.event.events : []).map(e => ["Événement : " + e.name, { event: e.id }]),
+                ...(r && r.maluses || []).map(m => ["Malus de " + m.player + " : " + m.label + " · encore " + Math.ceil(m.left / 60) + " min", { malus: m.id }])];
+  const key = JSON.stringify(rows);
+  if (key === ongoingKey) return;
+  ongoingKey = key;
+  $("ongoing").replaceChildren(...rows.map(([text, what]) => {
+    const take = Object.assign(document.createElement("button"), { type: "button", textContent: "Retirer", title: "Arrêter « " + text + " » maintenant" });
+    take.onclick = async () => {
+      if (!confirm("Retirer « " + text + " » maintenant ?")) return;
+      const a = await api("/api/stop", { room: room(), ...what });
+      if (a && a.ok) { say("« " + text + " » retiré.", true); poll(); }
+    };
+    const row = Object.assign(document.createElement("div"), { className: "row" });
+    row.append(Object.assign(document.createElement("span"), { textContent: text }), take);
+    return row;
+  }));
+  $("ongoing").hidden = !rows.length;
+}
+
+// `where`: the element that shows the answer (#msg at the top, or one beside the button).
+async function api(path, body, where = "msg") {
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Key": $("key").value }, body: JSON.stringify(body) });
+    const answer = await r.json();
+    const errors = {
+      "organiser key needed": "Clé d'organisation refusée.",
+      "bad room code": "Code de salle invalide : 3 à 12 lettres ou chiffres, sans point ni espace (celui de pokerace.cfg, par exemple RACE1).",
+      "one duel at a time": "Un duel est déjà en cours : finis-le d'abord.",
+      "no wheel turning for this player": "Cette roue s'était déjà arrêtée : son effet est donné.",
+      "a game does not send its money: update it": "Un des deux jeux n'envoie pas son argent : il lui faut la dernière version.",
+      "a duel needs two players": "Choisis un autre adversaire.",
+      "this rival has no badge yet": "Cet adversaire n'a pas encore de badge : un duel se fait à partir du premier (avant, pas de Club Wi-Fi).",
+      "no game has sent the map yet (a player must be outdoors)": "Le serveur n'a pas encore la carte du jeu : il faut qu'un joueur soit sorti dehors une fois.",
+      "no player has been outdoors yet, so where they can go is not known": "Aucun joueur connecté n'est encore sorti dehors : on ne sait pas où ils peuvent aller. Lance les jeux, ou clique sur la carte pour poser des cases toi-même.",
+      "the event tiles are off in the mutator": "Les cases sont coupées dans le Mutateur.",
+      "no such event under way": "Cet événement n'est plus en cours.",
+      "no such malus under way": "Ce malus est déjà fini.",
+      "no such game": "Jeu inconnu.",
+      "rare Pokemon must be this game's species": "Un de ces Pokémon n'existe pas dans ce jeu.",
+      "from 1 to 64 rare Pokemon": "Il faut de 1 à 64 Pokémon rares.",
+      "too little of the episode is left to get to a tile": "Il reste trop peu de temps dans l'épisode pour atteindre une case.",
+      "no such camp": "Ce camp n'existe plus (équipes changées ?).",
+      "this camp is not in GAME OVER": "Ce camp n'est plus en GAME OVER.",
+    };
+    if (!answer.ok) say(errors[answer.error] || "Refusé : " + answer.error, false, where);
+    else {
+      say("C'est fait.", true, where);
+      if (answer.race) { race = answer.race; fetchedAt = Date.now(); }
+      draw();
+    }
+    return answer;
+  } catch (e) { say("Serveur injoignable.", false, where); }
+}
+
+$("start").onclick = () => api("/api/race", { room: room(), action: "start" });
+$("pause").onclick = () => api("/api/race", { room: room(), action: "pause" });
+$("bug").onclick = () => api("/api/race", { room: room(), action: "bug" });
+$("reset").onclick = () => { if (confirm("Remettre la course de " + room() + " à zéro ?")) api("/api/race", { room: room(), action: "reset" }); };
+$("endGame").onclick = () => {
+  if (confirm("Finir la partie de " + room() + " ? Tout est effacé : course, inventaires, morts, journal, roues et cases événements. Les règles, la durée d'un épisode et les icônes restent."))
+    api("/api/race", { room: room(), action: "finish" });
+};
+$("setMinutes").onclick = () => api("/api/race", { room: room(), action: "duration", minutes: Number($("minutes").value) });
+
+// Where to put the race: filled in with where it is, until the organiser types in it.
+let placing = false;
+$("setEp").addEventListener("input", () => { placing = true; });
+$("setLeft").addEventListener("input", () => { placing = true; });
+$("setPosition").onclick = async () => {
+  const time = $("setLeft").value.trim().match(/^(\d{1,3})(?::([0-5]?\d))?$/);
+  const episode = Number($("setEp").value);
+  if (!time) { say("Temps restant : écris-le en minutes:secondes, par exemple 12:34.", false); return; }
+  if (!Number.isInteger(episode) || episode < 1) { say("Le numéro d'épisode commence à 1.", false); return; }
+  const a = await api("/api/race", { room: room(), action: "set", episode, left: Number(time[1]) * 60 + Number(time[2] || 0) });
+  if (a && a.ok) { placing = false; say("Course mise à l'épisode " + a.race.ep + ", " + mmss(a.race.left) + " restantes.", true); }
+};
+
+function draw() {
+  if (!race) { $("state").textContent = "Salle " + room() + " · pas encore créée"; return; }
+  const left = race.state === "running" ? race.left - (Date.now() - fetchedAt) : race.left;
+  $("clock").textContent = mmss(left);
+  $("clockBar").replaceChildren(timeBar({ ...race, left }));
+  $("state").textContent = "Salle " + room() + " · " + (race.ep ? "épisode " + race.ep + " · " : "") + (race.bug ? "Pause bug : chrono arrêté, les jeux tournent" : STATES[race.state] || race.state);
+  const buttons = raceButtons(race);
+  $("start").textContent = buttons.start;
+  $("start").disabled = buttons.startOff;
+  $("pause").disabled = buttons.pauseOff;
+  $("bug").disabled = buttons.bugOff;
+  if (!placing && document.activeElement !== $("setEp") && document.activeElement !== $("setLeft")) {
+    $("setEp").value = Math.max(1, race.ep);
+    $("setLeft").value = mmss(left);
+  }
+}
+
+// An episode's timelapse on the map, in its pause (the relay's Hub._trail: everyone's place every
+// few seconds of it, outdoors): all of it in LAPSE_MS, each one's way behind them in their colour.
+// By itself once an episode, when the page sees it over; again with its button.
+const LAPSE_MS = 20000;
+let lapse = null, lapsed = null; // (the one playing, {trail, start}; the episode last played by itself)
+function lapseOffer(r) {
+  const trail = r && r.race.state === "over" ? r.trail || [] : [], ep = r && r.code + ":" + r.race.ep;
+  $("lapseRow").hidden = !trail.length;
+  $("lapse").onclick = () => playLapse(trail);
+  if (trail.length && lapsed !== ep) { lapsed = ep; playLapse(trail); }
+}
+function playLapse(trail) {
+  if (!trail.length) return;
+  lapse = { trail, start: performance.now() };
+  const step = () => {
+    if (lapse && performance.now() - lapse.start >= LAPSE_MS) { lapse = null; $("lapseNote").textContent = ""; }
+    if ($("map").redraw) $("map").redraw();
+    if (lapse) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function lapseRoom(r) {
+  const { trail, start } = lapse, i = Math.min(trail.length - 1, Math.floor((performance.now() - start) / LAPSE_MS * trail.length));
+  const paths = {};
+  for (const [, spots] of trail.slice(0, i + 1)) for (const [name, x, z] of spots) (paths[name] = paths[name] || []).push([x, z]);
+  const [at, spots] = trail[i], known = name => r.players.find(p => p.name === name) || { name, icon: 0, colour: 0 };
+  $("lapseNote").textContent = "Épisode " + r.race.ep + " : " + mmss(at * 1000);
+  return { ...r, events: [], paths, players: spots.map(([name, x, z]) => ({ ...known(name), mx: 0, x, z })) };
+}
+
+async function poll() {
+  try {
+    const data = await getState();  // (race.js: in a game's view, its rooms or its preview)
+    $("rooms").replaceChildren(...data.rooms.filter(r => !r.preview).map(r => Object.assign(document.createElement("option"), { value: r.code })));
+    // (In a game's view with none of it here: its preview, for what it offers. The buttons still act on the room typed.)
+    const r = data.rooms.find(x => x.code === room()) || data.rooms.find(x => x.preview);
+    await loadMaps(mapsFile(data, r));  // (the room's pair's: its maps' names)
+    race = r ? r.race : null; fetchedAt = Date.now();
+    $("winner").textContent = r ? finishText(r, pairOf(data, r)) : "";
+    $("winner").hidden = !$("winner").textContent;
+    // (The episode's random events; the Mad episode's even before it says so to the players.)
+    const secret = r && r.event && r.event.organiser;
+    $("eventNow").textContent = eventText(r && r.event ? { event: secret ? { ...r.event, ...secret } : r.event } : null) +
+      (secret && !r.event.mad ? " (les joueurs ne le savent pas encore)" : "");
+    $("eventNow").hidden = !$("eventNow").textContent;
+    ongoing(r);
+    randomEvents = data.random_events || [];
+    const rows = r && r.players.length ? r.players.map(p => {
+      const tr = document.createElement("tr");
+      // (How far the story is, and the chance of a bonus at the wheel it gives against the others: server.py, _gap.)
+      const badges = (typeof p.badges === "number" ? p.badges + (p.badges > 1 ? " badges" : " badge") : "—") +
+        (typeof p.progress === "number" ? " · " + p.progress + " % du jeu · bonus " + p.bonus_chance + " %" : "");
+      const money = typeof p.money === "number" ? p.money.toLocaleString("fr-FR") + " P$" : "—";
+      for (const v of [p.name, badges, money, p.field === 1 ? "sur la carte" : p.field === 0 ? "combat ou menu" : "—", placeName(p)]) {
+        const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
+      }
+      // (The relay's watch on play time, the organiser's alone: playtime.py.)
+      const w = p.watch || {}, mins = s => Math.max(1, Math.round(s / 60)) + " min";
+      const cheat = document.createElement("td");
+      cheat.textContent = [w.offrace && mins(w.offrace) + " jouées hors course",
+        w.back && "revenu " + mins(w.back) + " en arrière (jeu relancé ou sauvegarde plus ancienne)"].filter(Boolean).join(" · ");
+      cheat.style.color = "var(--bad)";
+      // (The wheel's slots this player's game cannot do: left out of their wheel, whatever their weight.)
+      const cant = (p.cant || []).map(k => wheelInfo && wheelInfo.kinds ? (wheelInfo.labels[0][wheelInfo.kinds.indexOf(k)] || "").split(" : ")[0] : k).filter(Boolean);
+      if (cant.length) cheat.append(Object.assign(document.createElement("small"), { style: "display:block;color:var(--muted)",
+        textContent: "Hors de sa roue, son jeu ne sait pas le faire (à mettre à jour ?) : " + cant.join(", ") }));
+      // (And the parts of the race their game cannot do: what the pages then leave out.)
+      const lacks = (p.lacks || []).map(f => FEATURE_NAMES[f] || f);
+      if (lacks.length) cheat.append(Object.assign(document.createElement("small"), { style: "display:block;color:var(--muted)",
+        textContent: "Son jeu ne sait pas (encore) : " + lacks.join(", ") }));
+      tr.appendChild(cheat);
+      const iconTd = document.createElement("td");
+      const pick = document.createElement("select");
+      PLAYER_ICONS.forEach((ic, i) => pick.appendChild(Object.assign(document.createElement("option"), { value: i, textContent: ic.name, selected: i === (p.icon || 0) })));
+      pick.onchange = () => { pick.blur(); api("/api/icon", { room: room(), player: p.name, icon: Number(pick.value) }).then(poll); };
+      // (Their colour for the race, in the games and on the pages: whoever had it takes theirs.)
+      const colourPick = document.createElement("select");
+      ["Orange", "Bleu", "Vert", "Violet"].forEach((n, i) => colourPick.appendChild(Object.assign(document.createElement("option"), { value: i, textContent: n, selected: i === p.colour })));
+      colourPick.style.borderLeft = "12px solid " + PLAYER_COLOURS[p.colour];
+      colourPick.onchange = () => { colourPick.blur(); api("/api/colour", { room: room(), player: p.name, colour: Number(colourPick.value) }).then(poll); };
+      iconTd.append(pick, " ", colourPick); tr.appendChild(iconTd);
+      const td = document.createElement("td");
+      const b = document.createElement("button");
+      b.textContent = "Tourner la roue";
+      b.onclick = async () => {
+        const a = await api("/api/wheel", { room: room(), player: p.name });
+        if (!a || !a.ok) return;
+        lastSpins = [a.spin];
+        adminWheels.update(shownWheel(), lastSpins);
+        say("La roue de " + a.spin.player + " tourne : son jeu reçoit ce qu'elle donne quand elle s'arrête.", true);
+      };
+      td.appendChild(b); tr.appendChild(td);
+      return tr;
+    }) : [Object.assign(document.createElement("tr"), { innerHTML: '<td class="state">Aucun joueur connecté.</td>' })];
+    // (Not while an icon list is open: making the table again would close it.)
+    const picking = document.activeElement && document.activeElement.tagName === "SELECT" && $("players").contains(document.activeElement);
+    if (!picking) $("players").replaceChildren(...rows);
+    current = r;
+    // (The random events' weights: the room's, or as they come with no room yet; not while being edited.)
+    if (!rulesEdited && !$("mutateur").contains(document.activeElement)) randomEventsTable(r, r && r.rules);
+    rulesForm(r);
+    duelsCard(r);
+    campsCard(r);
+    official = r ? (data.official || {})[pairKey()] : null;
+    // (What is kept on the relay's PC: nothing to do again after a restart.)
+    if (!calTowns) $("calMsg").textContent = !official || !official.image ? "Pas encore de carte : lance le serveur avec --roms, ou envoie une image."
+      : official.rom ? "La Carte du jeu, lue dans ta ROM et calée toute seule : rien à faire."
+      : calibrated(official) ? "Ton image, enregistrée et calée : elle reste après un redémarrage du serveur, rien à refaire."
+      : "Image enregistrée, pas encore calée : clique sur « Caler la carte ».";
+    // (The choice, when there are both: the game's Town Map and the organiser's own image.)
+    $("ownMapRow").hidden = !official || !(official.rom ? official.own : official.rom_ready);
+    if (document.activeElement !== $("ownMap")) $("ownMap").checked = !!official && !official.rom;
+    // (Drawn again by its zoom too: map.js, makeZoomable; in an episode's pause, its timelapse first.)
+    $("map").redraw = () => { toTile = r ? drawMap($("map"), lapse ? lapseRoom(r) : r, official) : null; };
+    lapseOffer(r);
+    if (!lapse) $("map").redraw();
+    tileLegend(r ? r.events || [] : []);
+    // (The race's whole journal: fetched again only when it changed, so it keeps its scroll.)
+    const logKey = r ? r.code + "|" + r.log_key : "";
+    if ($("raceLog").dataset.key !== logKey) {
+      $("raceLog").dataset.key = logKey;
+      journal(r);
+    }
+    if (data.wheel) {
+      // (Built again when the wheel has other slots: a page left open while the server was
+      // started again with new ones.)
+      const first = !wheelInfo || wheelInfo.odds.length !== data.wheel.odds.length;
+      // (The tiers in the room's pair's badges: made again for a room of another pair.)
+      const tiers = pairTiers(data, r, data.wheel.tiers), retiered = first || String(wheelInfo.tiers) !== String(tiers);
+      wheelInfo = { ...data.wheel, tiers };
+      if (first) draft = [...wheelInfo.odds];
+      if (first || !tileDraft) tileDraft = [...((data.tiles && data.tiles.odds) || wheelInfo.odds)];
+      if (first || !missionDraft) missionDraft = [...((data.missions && data.missions.odds) || wheelInfo.odds.map((w, i) => wheelInfo.bonus[i] ? w : 0))];
+      if (retiered) {
+        $("showTier").replaceChildren(...wheelInfo.labels.map((_, t) => Object.assign(document.createElement("option"), { value: t, textContent: tierText(t, wheelInfo.tiers) })));
+        $("showTier").value = String(showTier);
+        oddsEditor();
+      }
+      lastSpins = (r && r.spins) || [];
+      adminWheels.update(shownWheel(), lastSpins, showTier);
+    }
+    await speciesLoaded;  // (race.js: the names, for the rare Pokemon's list)
+    raresShow(data, r);
+    optionsShown(r);
+  } catch (e) { say("Serveur injoignable.", false); }
+  draw();
+}
+let toTile = null, current = null, official = null;
+// The calibration: the towns to click, one after the other, and the clicks so far.
+let calTowns = null, calPoints = [];
+// The room's pair (games.py), whose map image and calibration it is (Platinum's before any room).
+function pairKey() { return (current && current.family) || "CPU"; }
+
+// What the room's games cannot do is not offered (room.can, after games.py's OPTIONS), nor the
+// wheel's slots none of them can do (room.cant). (A mode already chosen stays as it is, shown.)
+function optionsShown(r) {
+  const can = k => roomCan(r, k), label = id => $(id).closest("label");
+  for (const o of $("mode").options) o.hidden = o.value !== "classic" && !can("modes");
+  for (const [id, k] of [["lean", "lean"], ["visibility", "visibility"]]) $(id).hidden = $(id).previousElementSibling.hidden = !can(k);
+  for (const [id, k] of [["eventsOn", "tiles"], ["duelPause", "duels"], ["missionsOn", "missions"], ["revengeOn", "revenge"], ["betsOn", "bets"]])
+    label(id).hidden = !can(k);
+  $("catchUp").parentElement.hidden = $("catchUpHelp").hidden = !can("tiles");
+  $("episodeTiles").parentElement.hidden = $("episodeTilesHelp").hidden = !can("tiles");
+  $("cases").hidden = $("carte").hidden = !can("map");
+  for (const el of [$("cases").querySelector("p.state"), $("count").closest(".row")]) el.hidden = !can("tiles");
+  $("duels").hidden = !can("duels");
+  markSlots($("odds"), draft);
+  markSlots($("tileOdds"), tileDraft, !can("tiles") && "les cases événements ne sont pas possibles avec les jeux de la salle");
+  $("missionOddsBox").hidden = !can("missions");
+  markSlots($("missionOdds"), missionDraft, current && current.rules && current.rules.missions === false && "les missions secrètes sont coupées (Mutateur)");
+}
+function cantNow() { return new Set((current && current.cant) || []); }
+
+function nextTown() {
+  if (calTowns && calTowns.length) $("calMsg").textContent = "Clique sur " + calTowns[0].name + " (" + calPoints.length + " ville(s) calée(s))";
+  else { $("calMsg").textContent = "Plus de villes : termine le calage."; }
+}
+
+// What the tiles' colours on the map mean (map.js draws them so), with how many of each.
+function tileLegend(tiles) {
+  const free = tiles.filter(t => !t.used_by);
+  $("tileLegend").replaceChildren(...[
+    [free.filter(t => !t.bonus).length, "rgba(174,62,201,.5)", "#ae3ec9", "case(s) événement : bonus ou malus"],
+    [free.filter(t => t.bonus).length, "#ffd43b", "#1d1d1f", "case(s) bonus du rattrapage (+) : que des bonus, pour les derniers"],
+    [tiles.length - free.length, "rgba(120,120,130,.4)", "#888", "déjà prise(s)"]].map(([n, fill, line, text]) => {
+    const item = document.createElement("span");
+    item.append(Object.assign(document.createElement("i"), { style: `background:${fill};border-color:${line}` }), n + " " + text);
+    return item;
+  }));
+}
+
+// (A click on the map: a town of the calibration, or a tile put there. Zoomed in, where it lands.)
+makeZoomable($("map"), ev => {
+  if (!toTile) return;
+  const t = toTile(ev);
+  if (calTowns) {
+    if (!calTowns.length) return;
+    const town = calTowns.shift();
+    calPoints.push({ tx: town.x, tz: town.z, ix: t.ix, iy: t.iy });
+    nextTown();
+    return;
+  }
+  if (t.x === null) { say("Cale d'abord la carte officielle pour y poser des cases.", false); return; }
+  api("/api/events", { room: room(), action: "add", x: t.x, z: t.z }).then(poll);
+});
+
+$("upload").onclick = () => {
+  const file = $("image").files[0];
+  if (!file) { say("Choisis d'abord une image.", false); return; }
+  const type = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[file.type];
+  if (!type) { say("Image PNG, JPEG ou WebP seulement.", false); return; }
+  const reader = new FileReader();
+  reader.onload = () => api("/api/mapimage", { game: pairKey(), type, data: String(reader.result).split(",")[1] }).then(poll);
+  reader.readAsDataURL(file);
+};
+
+$("ownMap").onchange = () => api("/api/mapuse", { game: pairKey(), use: $("ownMap").checked ? "image" : "rom" }).then(poll);
+$("calibrate").onclick = () => {
+  if (official && official.rom) { say("La Carte du jeu est déjà calée toute seule. Pour caler ta propre image, coche « Utiliser ma propre image ».", false); return; }
+  if (!official || !official.image) { say("Envoie d'abord l'image de la carte.", false); return; }
+  if (!current || !current.matrix) { say("Il faut qu'un joueur soit sorti dehors une fois (la grille du jeu sert au calage).", false); return; }
+  // The towns spread out first: the farthest from each other give the best fit.
+  const towns = placesOnGrid(current.matrix).filter(p => p.kind === "town");
+  calTowns = [];
+  while (towns.length) {
+    let best = 0;
+    if (calTowns.length) {
+      let far = -1;
+      towns.forEach((t, i) => { const d = Math.min(...calTowns.map(c => Math.hypot(c.x - t.x, c.z - t.z))); if (d > far) { far = d; best = i; } });
+    }
+    calTowns.push(towns.splice(best, 1)[0]);
+  }
+  calPoints = [];
+  $("skip").disabled = $("finish").disabled = false;
+  nextTown();
+};
+$("skip").onclick = () => { if (calTowns && calTowns.length) { calTowns.shift(); nextTown(); } };
+$("finish").onclick = () => {
+  // A straight line per axis through the clicks (least squares): pixel = a * tile + b.
+  const fit = (t, p) => {
+    const n = t.length, mt = t.reduce((s, v) => s + v, 0) / n, mp = p.reduce((s, v) => s + v, 0) / n;
+    const vt = t.reduce((s, v) => s + (v - mt) ** 2, 0);
+    if (vt === 0) return null;
+    const a = t.reduce((s, v, i) => s + (v - mt) * (p[i] - mp), 0) / vt;
+    return [a, mp - a * mt];
+  };
+  const fx = calPoints.length >= 2 && fit(calPoints.map(c => c.tx), calPoints.map(c => c.ix));
+  const fz = calPoints.length >= 2 && fit(calPoints.map(c => c.tz), calPoints.map(c => c.iy));
+  if (!fx || !fz) { say("Il faut au moins deux villes, pas alignées.", false); return; }
+  api("/api/mapcal", { game: pairKey(), ax: fx[0], bx: fx[1], az: fz[0], bz: fz[1] }).then(a => {
+    if (a && a.ok) $("calMsg").textContent = "Carte calée sur " + calPoints.length + " villes.";
+    calTowns = null; calPoints = [];
+    $("skip").disabled = $("finish").disabled = true;
+    poll();
+  });
+};
+$("scatter").onclick = () => api("/api/events", { room: room(), action: "scatter", count: Number($("count").value) }, "eventsMsg").then(a => {
+  if (a && a.ok) say(a.placed + " case(s) posée(s), à " + a.steps + " pas au plus des joueurs" + (a.terrain
+    ? ", là où ils peuvent marcher."
+    : ". Sans la ROM du jeu sur le serveur (--roms), une case peut tomber sur un arbre ou dans l'eau."), true, "eventsMsg");
+  poll();
+});
+// The odds: the wheel shows the ones being edited at once (with the prizes of the tier chosen);
+// they count once saved. Without the slots that cannot come out in the room (slotOff: its games,
+// or its rules in the Mutateur), as the relay leaves them out of a spin (server.py, Hub._odds).
+function shownWheel() {
+  const retired = new Set(wheelInfo && wheelInfo.retired || []);
+  return wheelInfo && { ...wheelInfo, odds: draft.map((w, i) => slotOff(i) || retired.has(wheelInfo.kinds[i]) ? 0 : w) };
+}
+function redrawWheel() {
+  adminWheels.preview();
+  adminWheels.update(shownWheel(), lastSpins, showTier);
+}
+// The slots as the pages list them: the bonuses, then the maluses, each in the server's order
+// (the order of the saved odds: effects.py, SLOTS).
+// (Without the slots taken out of the race: effects.RETIRED_KINDS.)
+const slotOrder = () => wheelInfo.bonus.map((_, i) => i).filter(i => !(wheelInfo.retired || []).includes(wheelInfo.kinds[i]))
+  .sort((a, b) => wheelInfo.bonus[b] - wheelInfo.bonus[a]);
+// Why a slot of the wheel (or of the tiles) cannot come out in the room ("": it can): no game of the
+// room does it (room.cant), or its rules leave it nothing to do (room.rules_off).
+const RULES_OFF = { scout: "tout le monde se voit déjà (Mutateur)", blind: "pas de coéquipier hors 2v2, ou tout le monde se voit (Mutateur)" };
+function slotOff(i) {
+  const kind = (wheelInfo && wheelInfo.kinds || [])[i];
+  if (cantNow().has(kind)) return "aucun jeu de la salle ne sait le faire";
+  if (new Set((current && current.rules_off) || []).has(kind)) return RULES_OFF[kind] || "les règles de la salle ne le permettent pas";
+  return "";
+}
+// A table of the slots' weights (the wheel's, the tiles'): `weights` edited in place, `changed` after each change.
+function slotsEditor(tbody, weights, changed, what, only) {
+  tbody.replaceChildren(...slotOrder().filter(i => !only || only(i)).map(i => {
+    const label = wheelInfo.labels[showTier][i];
+    const tr = document.createElement("tr");
+    tr.dataset.slot = i;
+    const kind = Object.assign(document.createElement("td"), { className: "kind " + (wheelInfo.bonus[i] ? "bonus" : "malus"), textContent: wheelInfo.bonus[i] ? "Bonus" : "Malus" });
+    const name = Object.assign(document.createElement("td"), { textContent: label });
+    const info = Object.assign(document.createElement("button"), { type: "button", className: "info", textContent: "i", title: "Ce que fait cette case" });
+    info.setAttribute("aria-label", "Ce que fait « " + label + " »");
+    info.onclick = () => slotDetails(tr, wheelInfo, i, weights, showTier, "poids " + weights[i] + ", " + what);
+    name.prepend(info);
+    if (wheelInfo.info) name.appendChild(Object.assign(document.createElement("small"), { className: "state", style: "display:block", textContent: wheelInfo.info[i] }));
+    name.appendChild(Object.assign(document.createElement("small"), { className: "off-why", style: "display:block;color:var(--bad)" }));
+    const cell = document.createElement("td");
+    const input = Object.assign(document.createElement("input"), { type: "number", min: 0, max: 1000, step: "any", value: weights[i] });
+    input.setAttribute("aria-label", "Poids de « " + label + " »");
+    input.oninput = () => {
+      weights[i] = Math.min(1000, Math.max(0, Number(input.value) || 0));
+      shares(tbody, weights);
+      changed();
+    };
+    cell.appendChild(input);
+    tr.append(kind, name, cell, Object.assign(document.createElement("td"), { className: "pct" }));
+    return tr;
+  }));
+  markSlots(tbody, weights);
+}
+// The slots that cannot come out in the room greyed, their weight locked, out of the shares.
+function markSlots(tbody, weights, allOff) {
+  if (!weights) return;
+  for (const tr of tbody.rows) {
+    const why = allOff || slotOff(Number(tr.dataset.slot));
+    tr.classList.toggle("off", !!why);
+    tr.querySelector("input").disabled = !!why;
+    tr.querySelector(".off-why").textContent = why ? "Impossible ici : " + why + "." : "";
+  }
+  shares(tbody, weights);
+}
+function shares(tbody, weights) {
+  const on = tr => !tr.classList.contains("off");
+  const total = [...tbody.rows].filter(on).reduce((sum, tr) => sum + weights[Number(tr.dataset.slot)], 0);
+  for (const tr of tbody.rows) {
+    const i = Number(tr.dataset.slot);
+    tr.cells[3].textContent = !on(tr) ? "—" : total ? (weights[i] / total * 100).toFixed(1).replace(".", ",") + " %" : "—";
+  }
+}
+function oddsEditor() {
+  slotsEditor($("odds"), draft, redrawWheel, "avant que la roue penche selon l'avance et le retard de chacun");
+  if (tileDraft) slotsEditor($("tileOdds"), tileDraft, () => {}, "pour les cases événements, avant le penchant selon l'avance et le retard");
+  // (A mission gives a bonus: the bonuses only.)
+  if (missionDraft) slotsEditor($("missionOdds"), missionDraft, () => {}, "pour une mission réussie", i => wheelInfo.bonus[i]);
+}
+
+$("showTier").onchange = () => {
+  showTier = Number($("showTier").value);
+  oddsEditor();
+  redrawWheel();
+};
+$("saveOdds").onclick = async () => {
+  const a = await api("/api/odds", { weights: draft });
+  if (!a || !a.ok) return;
+  wheelInfo = { ...wheelInfo, odds: a.odds };
+  say("Chances enregistrées : elles comptent dès la prochaine roue.", true);
+};
+$("resetOdds").onclick = async () => {
+  if (!confirm("Remettre les chances d'origine de la roue ?")) return;
+  const a = await api("/api/odds", { reset: true });
+  if (!a || !a.ok) return;
+  wheelInfo = { ...wheelInfo, odds: a.odds };
+  draft = [...a.odds];
+  oddsEditor();
+  redrawWheel();
+};
+$("saveTileOdds").onclick = async () => {
+  const a = await api("/api/odds", { target: "tiles", weights: tileDraft }, "eventsMsg");
+  if (a && a.ok) say("Chances des cases enregistrées : elles comptent dès la prochaine case.", true, "eventsMsg");
+};
+$("saveMissionOdds").onclick = async () => {
+  const a = await api("/api/odds", { target: "missions", weights: missionDraft }, "missionMsg");
+  if (a && a.ok) say("Bonus des missions enregistrés : ils comptent dès la prochaine mission réussie.", true, "missionMsg");
+};
+$("resetMissionOdds").onclick = async () => {
+  if (!confirm("Remettre les bonus d'origine des missions ?")) return;
+  const a = await api("/api/odds", { target: "missions", reset: true }, "missionMsg");
+  if (!a || !a.ok) return;
+  missionDraft = [...a.odds];
+  oddsEditor();
+};
+// Each game's rare Pokemon (the relay's /api/rares, the organiser's alone): the list as the organiser
+// changes it until saved, for the game chosen (the room's at first).
+let raresFor = null, raresDraft = [], raresData = { pairs: {}, saved: {} };
+const plain = t => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const monName = s => species[s] || "n° " + s;
+function raresShow(data, r) {
+  const pairs = (data.games && data.games.families) || {};
+  raresData = { pairs, saved: data.rares || {} };
+  if ($("raresGame").options.length !== Object.keys(pairs).length)
+    $("raresGame").replaceChildren(...Object.entries(pairs).map(([k, f]) => Object.assign(document.createElement("option"), { value: k, textContent: f.name })));
+  if (!raresFor || !pairs[raresFor]) raresChoose(r && pairs[r.family] ? r.family : Object.keys(pairs)[0]);
+  else raresList();
+}
+function raresChoose(key) {
+  raresFor = key;
+  $("raresGame").value = key;
+  raresDraft = [...(raresData.saved[key] || [])];
+  const max = (raresData.pairs[key] || {}).species || 0;
+  $("raresNames").replaceChildren(...species.slice(1, max + 1).map((n, i) => Object.assign(document.createElement("option"), { value: n, label: "n° " + (i + 1) })));
+  raresList();
+}
+function raresList() {
+  const shown = String(raresDraft);
+  if ($("raresList").dataset.key !== shown) {
+    $("raresList").dataset.key = shown;
+    $("raresList").replaceChildren(...raresDraft.map(s => {
+      const chip = Object.assign(document.createElement("span"), { className: "rare" });
+      const icon = monIcon(s, raresFor), out = Object.assign(document.createElement("button"), { type: "button", textContent: "×", title: "Retirer " + monName(s) + " de la liste" });
+      out.setAttribute("aria-label", out.title);
+      out.onclick = () => { raresDraft = raresDraft.filter(x => x !== s); raresList(); };
+      chip.append(...(icon ? [icon] : []), monName(s), out);
+      return chip;
+    }));
+  }
+  $("saveRares").disabled = shown === String(raresData.saved[raresFor] || []);
+}
+function raresAdd() {
+  const text = $("raresAdd").value.trim(), max = (raresData.pairs[raresFor] || {}).species || 0;
+  const s = /^\d+$/.test(text) ? Number(text) : species.findIndex((n, i) => i > 0 && n && plain(n) === plain(text));
+  if (!(s >= 1 && s <= max)) return say("Pas de Pokémon « " + text + " » dans ce jeu (n° 1 à " + max + ").", false, "raresMsg");
+  if (raresDraft.includes(s)) return say(monName(s) + " est déjà dans la liste.", false, "raresMsg");
+  if (raresDraft.length >= 64) return say("64 Pokémon rares au plus.", false, "raresMsg");
+  raresDraft = [...raresDraft, s];
+  $("raresAdd").value = "";
+  raresList();
+}
+$("raresAddBtn").onclick = raresAdd;
+$("raresAdd").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); raresAdd(); } };
+$("raresGame").onchange = () => raresChoose($("raresGame").value);
+async function raresSend(body, done) {
+  const a = await api("/api/rares", { game: raresFor, ...body }, "raresMsg");
+  if (!a || !a.ok) return;
+  raresData.saved[raresFor] = [...a.species];
+  raresDraft = [...a.species];
+  raresList();
+  say(done, true, "raresMsg");
+}
+$("saveRares").onclick = () => raresSend({ species: raresDraft }, "Liste enregistrée : elle compte dès la prochaine rencontre rare.");
+$("resetRares").onclick = () => confirm("Remettre la liste d'origine des Pokémon rares de ce jeu ?") && raresSend({ reset: true }, "Liste d'origine remise.");
+$("resetTileOdds").onclick = async () => {
+  if (!confirm("Remettre les chances d'origine des cases événements ?")) return;
+  const a = await api("/api/odds", { target: "tiles", reset: true }, "eventsMsg");
+  if (!a || !a.ok) return;
+  tileDraft = [...a.odds];
+  oddsEditor();
+};
+// The mutator: filled in with the room's rules, until the organiser changes something.
+const MODE_HELP = {
+  classic: "Classique : pas de règle, chacun joue comme il veut.",
+  nuzlocke: "Nuzlocke : un Pokémon K.O. est mort ; soigné, son jeu le remet K.O. Seul un Rappel de la roue le ramène (très rare, un par tirage). Seule la première capture de chaque lieu compte (une 2e est signalée dans le journal de la course ; le starter est à part).",
+  nuzlocke_soullink: "Nuzlocke Soul-Link (2v2) : un Nuzlocke où les Pokémon des deux coéquipiers capturés au même lieu sont liés ; un Pokémon mort emporte celui qui lui est lié, et un Rappel de la roue (très rare) en donne un aussi au coéquipier lié.",
+};
+const MODE_NAMES = { classic: "Classique", nuzlocke: "Nuzlocke", nuzlocke_soullink: "Nuzlocke Soul-Link" };
+let rulesEdited = false, randomEvents = [];
+// The random events' table (episodes.py): each one's weight, and whether the room's games can do it.
+function randomEventsTable(r, rules) {
+  const off = (r && r.events_off) || {};
+  $("randomEvents").replaceChildren(...randomEvents.map(e => {
+    const tr = document.createElement("tr");
+    const why = off[e.id] || "";
+    tr.classList.toggle("off", !!why);
+    const what = Object.assign(document.createElement("td"), { textContent: e.info });
+    if (why) what.append(Object.assign(document.createElement("small"), { style: "display:block;color:var(--bad)", textContent: "Impossible ici : " + why + "." }));
+    const weight = Object.assign(document.createElement("input"), { type: "number", min: 0, max: 10, step: 0.5, disabled: !!why,
+      value: rules && rules.event_weights && e.id in rules.event_weights ? rules.event_weights[e.id] : e.weight });
+    weight.dataset.event = e.id;
+    weight.setAttribute("aria-label", "Poids de " + e.name);
+    weight.style.width = "80px";
+    weight.oninput = eventShares;
+    const cell = document.createElement("td");
+    cell.appendChild(weight);
+    // (One now, in the episode under way: for a test, or to liven a game up.)
+    const now = Object.assign(document.createElement("button"), { type: "button", textContent: "Déclencher", disabled: !!why,
+      title: "Déclencher « " + e.name + " » maintenant, pendant l'épisode en cours" });
+    now.onclick = async () => {
+      if (!confirm("Déclencher « " + e.name + " » maintenant pour toute la salle " + room() + " ?")) return;
+      const a = await api("/api/randomevent", { room: room(), event: e.id });
+      if (a && a.ok) { say("« " + e.name + " » déclenché pour toute la salle.", true); poll(); }
+    };
+    const act = document.createElement("td");
+    act.appendChild(now);
+    tr.append(Object.assign(document.createElement("td"), { textContent: e.name }), what, cell,
+      Object.assign(document.createElement("td"), { className: "pct" }), act);
+    return tr;
+  }));
+  eventShares();
+}
+// Each random event's chance once an event comes (its weight among those possible here).
+function eventShares() {
+  const rows = [...$("randomEvents").rows], on = tr => !tr.classList.contains("off");
+  const weight = tr => Math.max(0, Number(tr.querySelector("input").value) || 0);
+  const total = rows.filter(on).reduce((sum, tr) => sum + weight(tr), 0);
+  for (const tr of rows) tr.cells[3].textContent = !on(tr) ? "—" : total ? (weight(tr) / total * 100).toFixed(1).replace(".", ",") + " %" : "—";
+}
+function rulesShown() {
+  const twoVTwo = $("format").value === "2v2";
+  $("teamsTable").hidden = !twoVTwo;
+  // (The leash is the Soul-Link's: shown with it.)
+  $("leashBox").hidden = $("leashHelp").hidden = $("mode").value !== "nuzlocke_soullink";
+  $("modeHelp").textContent = MODE_HELP[$("mode").value];
+}
+function rulesForm(r) {
+  const rules = r && r.rules;
+  $("rulesNow").textContent = !rules ? "" : "En ce moment : " + MODE_NAMES[rules.mode] + " · " + rules.format + " · " +
+    (rules.visibility === "all" ? "tout le monde se voit" : "par équipe") + " · roue " + (rules.wheel ? "auto" : "à la main") +
+    " · cases " + (rules.events ? rules.catch_up + " de rattrapage" + (rules.episode_tiles ? ", " + rules.episode_tiles + " par joueur à chaque épisode" : "") : "coupées") + " · anti-triche " + (rules.locks ? "activé" : "coupé") + " · heure " + (rules.same_time ? "commune" : "de chacun") + " · bilan " + (rules.recap ? "affiché" : "coupé") + " · vitesse ×" + (rules.speed || 1) +
+    " · événements " + (rules.event_chance ?? 50) + " % (fou " + (rules.mad_chance ?? 10) + " %, bipolaire " + (rules.bipolar_chance ?? 10) + " %)" +
+    " · roue selon l'avance " + ({ 0: "coupée", 0.5: "douce", 1.25: "normale", 2: "forte", 3: "très forte" }[rules.lean ?? 1.25] || rules.lean) + ".";
+  if (rulesEdited || !rules || $("mutateur").contains(document.activeElement)) return;
+  $("mode").value = rules.mode;
+  $("format").value = rules.format;
+  $("catchUp").value = rules.catch_up;
+  $("episodeTiles").value = rules.episode_tiles || 0;
+  $("leash").value = rules.leash ?? 96;
+  $("visibility").value = rules.visibility;
+  $("wheelOn").checked = rules.wheel;
+  $("eventsOn").checked = rules.events;
+  $("duelPause").checked = rules.duel_pause;
+  $("locksOn").checked = rules.locks;
+  $("newSaveOn").checked = rules.new_save !== false;
+  $("sameTime").checked = rules.same_time;
+  $("recapOn").checked = rules.recap;
+  for (const [id, key] of [["stockOn", "stock"], ["missionsOn", "missions"], ["revengeOn", "revenge"], ["betsOn", "bets"]]) $(id).checked = rules[key] !== false;
+  $("speed").value = String(rules.speed || 1);
+  $("lean").value = String(rules.lean ?? 1.25);
+  $("eventChance").value = rules.event_chance ?? 50;
+  $("madChance").value = rules.mad_chance ?? 10;
+  $("madMinutes").value = rules.mad_minutes ?? 2;
+  $("bipolarChance").value = rules.bipolar_chance ?? 10;
+  $("legendStreak").value = rules.legend_streak ?? 4;
+  $("legendChoices").value = rules.legend_choices ?? 3;
+  // The players: those in the room and those already in a team (who may not be connected).
+  const names = [...new Set([...r.players.map(p => p.name), ...rules.teams.A, ...rules.teams.B])];
+  $("teams").replaceChildren(...names.map(name => {
+    const tr = document.createElement("tr");
+    const pick = document.createElement("select");
+    pick.dataset.name = name;
+    pick.setAttribute("aria-label", "Équipe de " + name);
+    for (const [v, text] of [["", "—"], ["A", "Équipe A"], ["B", "Équipe B"]])
+      pick.appendChild(Object.assign(document.createElement("option"), { value: v, textContent: text, selected: rules.teams[v] ? rules.teams[v].includes(name) : false }));
+    const cell = document.createElement("td");
+    cell.appendChild(pick);
+    tr.append(Object.assign(document.createElement("td"), { textContent: name }), cell);
+    return tr;
+  }));
+  rulesShown();
+}
+$("mutateur").addEventListener("change", () => {
+  rulesEdited = true;
+  // (Soul-Link links teammates: it is played in 2v2.)
+  if ($("mode").value.includes("soullink")) $("format").value = "2v2";
+  rulesShown();
+});
+$("saveRules").onclick = async () => {
+  const teams = { A: [], B: [] };
+  for (const pick of $("teams").querySelectorAll("select")) if (pick.value) teams[pick.value].push(pick.dataset.name);
+  if ($("format").value === "2v2" && (teams.A.length > 2 || teams.B.length > 2)) { say("Deux joueurs par équipe au plus.", false); return; }
+  const a = await api("/api/rules", { room: room(), mode: $("mode").value, format: $("format").value, catch_up: Number($("catchUp").value), episode_tiles: Number($("episodeTiles").value), leash: Number($("leash").value), teams,
+    visibility: $("visibility").value, wheel: $("wheelOn").checked, events: $("eventsOn").checked, duel_pause: $("duelPause").checked, locks: $("locksOn").checked, same_time: $("sameTime").checked, recap: $("recapOn").checked, speed: Number($("speed").value), lean: Number($("lean").value),
+    stock: $("stockOn").checked, missions: $("missionsOn").checked, revenge: $("revengeOn").checked, bets: $("betsOn").checked, new_save: $("newSaveOn").checked,
+    event_chance: Number($("eventChance").value), mad_chance: Number($("madChance").value), mad_minutes: Number($("madMinutes").value),
+    bipolar_chance: Number($("bipolarChance").value),
+    legend_streak: Number($("legendStreak").value), legend_choices: Number($("legendChoices").value),
+    event_weights: Object.fromEntries([...$("randomEvents").querySelectorAll("input[data-event]")].map(i => [i.dataset.event, Number(i.value)])) });
+  if (a && a.ok) { rulesEdited = false; say("Règles enregistrées : " + MODE_NAMES[a.rules.mode] + " en " + a.rules.format + ".", true); poll(); }
+};
+rulesShown();
+$("clear").onclick = () => { if (confirm("Retirer toutes les cases événements de " + room() + " ?")) api("/api/events", { room: room(), action: "clear" }).then(poll); };
+
+// The organiser's journal (server.py, /journal): every line of the race, newest first, one player's
+// or all (a player's: by them, naming them, or about every player, as their page shows them).
+async function journal(r) {
+  if (!r) return $("raceLog").replaceChildren("Rien pour l'instant.");
+  try {
+    const data = await (await fetch("/journal?room=" + encodeURIComponent(r.code), { cache: "no-store" })).json();
+    journal.lines = data.ok ? data.log : [];
+  } catch (e) {
+    return;  // (the relay away a moment: the next change fetches it again)
+  }
+  const who = $("logWho"), names = [...new Set([...r.players.map(p => p.name), ...Object.values(r.rules.teams || {}).flat()])].sort();
+  const picked = who.value;
+  who.replaceChildren(new Option("tout le monde", ""), ...names.map(n => new Option(n, n)));
+  who.value = names.includes(picked) ? picked : "";
+  showJournal();
+}
+function showJournal() {
+  const who = $("logWho").value, lines = journalShown((journal.lines || []).filter(e => !who || e.player === who || e.player === "Tous" || e.text.includes(who)), $("logKind").value);
+  $("raceLog").replaceChildren(lines.length ? logList(lines) : "Rien pour l'instant.");
+}
+$("logWho").addEventListener("change", showJournal);
+$("logKind").addEventListener("change", showJournal);
+setInterval(draw, 250);
+setInterval(poll, 1000);
+// The wheel's duels: one to start (whom: its player's choice, on their page or told to you), one set
+// for the episode's end (it starts by itself), one under way (the stake, both teams) and who won it.
+let duelsKey = "";
+function duelsCard(r) {
+  const list = r ? r.duels || [] : [];
+  const key = JSON.stringify([list, r && r.players.map(p => [p.name, p.party])]);
+  if (key === duelsKey || ($("duels").contains(document.activeElement) && document.activeElement.tagName === "SELECT")) return;
+  duelsKey = key;
+  const cancel = d => {
+    const b = Object.assign(document.createElement("button"), { textContent: "Annuler le duel" });
+    b.onclick = () => { if (confirm("Annuler le duel de " + d.by + " ?")) api("/api/duel", { room: room(), id: d.id, action: "cancel" }).then(poll); };
+    return b;
+  };
+  $("duels").replaceChildren(...list.map(d => {
+    const box = Object.assign(document.createElement("div"), { className: "duel" });
+    const row = Object.assign(document.createElement("div"), { className: "controls" });
+    if (!d.against && d.rival) {
+      // (A duel set, its rival chosen already: for the episode's end, or imposed by the Brothers' duel event.)
+      const waits = d.later && r.race.state === "running";
+      box.append(Object.assign(document.createElement("h3"), { textContent: (d.why || "Duel") + " : " + d.by + " contre " + d.rival + (d.later ? " (fin d'épisode)" : "") }),
+        Object.assign(document.createElement("p"), { className: "state", style: "margin:0", textContent: waits
+          ? "Il se lance tout seul à la pause de fin d'épisode (un à la fois) : la course ne s'arrête pas pour lui."
+          : "Lance-le quand le duel en cours est fini (un seul à la fois)." + (d.why ? " Imposé par l'événement." : "") }));
+      const go = Object.assign(document.createElement("button"), { className: "main", textContent: "Lancer le duel" });
+      go.onclick = () => api("/api/duel", { room: room(), id: d.id, action: "start", against: d.rival }).then(poll);
+      if (!waits) row.append(go);
+      row.append(cancel(d));
+    } else if (!d.against) {
+      box.append(Object.assign(document.createElement("h3"), { textContent: "Duel de " + d.by + " : contre qui ?" }),
+        Object.assign(document.createElement("p"), { className: "state", style: "margin:0", textContent: d.by + " choisit sur sa page Joueur, ou te le dit et tu le lances ici." }));
+      const pick = document.createElement("select");
+      pick.setAttribute("aria-label", "Adversaire de " + d.by);
+      r.players.filter(p => p.name !== d.by && (p.badges || 0) >= 1).forEach(p => pick.appendChild(Object.assign(document.createElement("option"), { value: p.name, textContent: p.name })));
+      const go = Object.assign(document.createElement("button"), { className: "main", textContent: "Lancer le duel" });
+      go.onclick = () => api("/api/duel", { room: room(), id: d.id, action: "start", against: pick.value }).then(poll);
+      row.append(pick, go, cancel(d));
+    } else {
+      box.append(Object.assign(document.createElement("h3"), { textContent: duelText(d) }),
+        teams(r.players.filter(p => p.name === d.by || p.name === d.against)),
+        Object.assign(document.createElement("p"), { className: "state", textContent: "Au Club Wi-Fi, en « Single » avec la règle « Level " + (d.level || 50) + " » : tous leurs Pokémon passent au niveau " + (d.level || 50) + " pour le combat. En Noir 2 / Blanc 2, le jeu voit qui gagne, et un « Non » à la connexion du Club perd le duel : il se règle tout seul et ces boutons disparaissent. Sinon (match nul, autre jeu, résultat pas vu), dis qui a gagné : " + (d.stake || "") + "." }));
+      for (const name of [d.by, d.against]) {
+        const b = Object.assign(document.createElement("button"), { className: "main", textContent: name + " gagne" });
+        b.onclick = () => { if (confirm(name + " gagne le duel ? Il prend un bonus gardé par l'autre, ou choisit son malus s'il n'en a pas.")) api("/api/duel", { room: room(), id: d.id, action: "win", winner: name }).then(poll); };
+        row.appendChild(b);
+      }
+      row.appendChild(cancel(d));
+    }
+    box.appendChild(row);
+    return box;
+  }));
+}
+
+// The camps (camps.py: a team in 2v2, a player alone otherwise), each with its GAME OVER to lift
+// and its reset. Built again only when they change, so a button is not taken from under a click.
+let campsKey = "";
+function campsCard(r) {
+  const rules = r && r.rules, over = (r && r.over) || {}, list = [];
+  if (rules && rules.format === "2v2")
+    for (const t of ["A", "B"]) if (rules.teams[t].length) list.push({ key: t, who: "Équipe " + t + " (" + rules.teams[t].join(" et ") + ")", names: rules.teams[t] });
+  // (And whoever is frozen while away: their buttons too.)
+  for (const n of [...(r ? r.players.map(p => p.name) : []), ...Object.keys(over)])
+    if (!list.some(c => c.names.includes(n))) list.push({ key: n, who: n, names: [n] });
+  const key = JSON.stringify([list, over]);
+  if (key === campsKey) return;
+  campsKey = key;
+  const act = (c, action) => api("/api/camp", { room: room(), camp: c.key, action }).then(poll);
+  $("camps").replaceChildren(...(list.length ? list.map(c => {
+    const row = Object.assign(document.createElement("div"), { className: "controls" });
+    const down = c.names.some(n => over[n]), lifted = !down && c.names.some(n => over[n] === false);
+    row.append(Object.assign(document.createElement("span"), { textContent: c.who + " · " + (down ? "GAME OVER, jeux figés" : lifted ? "GAME OVER annulé" : "en jeu"),
+      style: down ? "color:var(--bad);font-weight:600" : "" }));
+    if (down) {
+      const lift = Object.assign(document.createElement("button"), { className: "main", textContent: "Annuler le GAME OVER" });
+      lift.onclick = () => { if (confirm("Annuler le GAME OVER de " + c.who + " ? Ses jeux repartent ; ses Pokémon morts le restent.")) act(c, "lift"); };
+      row.appendChild(lift);
+    }
+    const reset = Object.assign(document.createElement("button"), { textContent: "Remettre le camp à zéro" });
+    reset.onclick = () => { if (confirm("Remettre " + c.who + " à zéro ? Son Nuzlocke (Pokémon, zones, morts) est effacé pour une nouvelle partie, et son GAME OVER levé. À faire quand ils ont lancé leur nouvelle ROM : une ancienne partie encore chargée verrait son équipe mise K.O. (d'avant la course).")) act(c, "reset"); };
+    row.appendChild(reset);
+    return row;
+  }) : [Object.assign(document.createElement("p"), { className: "state", style: "margin:0", textContent: "Aucun joueur connecté." })]));
+}
+
+Promise.all([loadMaps(), speciesLoaded]).then(poll);
+</script>
+</body>
+</html>

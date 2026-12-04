@@ -1,7 +1,7 @@
 # Notes for coding agents
 
 This file is for AI coding agents (and people) working on ssrecomp. The README
-is the user documentation for the games on the Switch; the original
+is PokéRace's install guide; `docs/README-widescreen.md` is the user documentation for the games; the original
 project's README, `docs/original-ssrecomp-README.md`, has "How the recompiled
 code works" and "Testing": read them before changing the recompiler.
 
@@ -109,6 +109,11 @@ You need your own ROM and snapshots; none are in the repository. Running
   (or `--shot-every 1` and ffmpeg for a video) shows the single-screen view.
   Check widescreen and battle changes visually, in motion: transitions, fades
   and the level-up window have all broken before.
+- **Music at normal speed (FAST FORWARD MUSIC, `frontend/music_*.h`):** `SSR_AUDIO_RAW=FILE`
+  keeps the sound as played. Record a run holding `pad:rt` and one at 1x from the same
+  snapshot (both `--relative`), then `python3 tools/music_check.py FAST.raw ONEX.raw`: a
+  constant lag and correlations around 0.9 mean the copy follows the game's own music.
+  The `[music]` lines in the log name the songs it plays.
 - **Controllers without hardware:** input scripts accept `pad:a`, `pad:guide`,
   `pad:rx+`, etc. On Linux `/dev/uinput` can create a virtual pad for SDL.
 - **Setup program:** `python3 ssrecomp_setup.py` (GUI) or `--rom FILE`

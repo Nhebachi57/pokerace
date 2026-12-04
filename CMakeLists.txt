@@ -89,7 +89,10 @@ target_compile_options(gamecode PRIVATE -O1 -g0 -fno-exceptions -fno-rtti "$<$<C
 
 set(SSRECOMP_SOURCES
     frontend/main.cpp
+    frontend/mp_net.cpp
+    frontend/mp_wifi.cpp
     frontend/platform.cpp
+    frontend/win_mixer.cpp
     runtime/recomp_rt.cpp
     runtime/recomp_mem.cpp
     "${SSR_GENERATED_DIR}/apps_table.cpp"
@@ -269,6 +272,23 @@ else()
         target_link_libraries(ssrecomp PRIVATE ${SDL2_LIBRARIES})
     endif()
     target_link_libraries(ssrecomp PRIVATE core Threads::Threads)
+    if(WIN32)
+        # (PokeRace's link to its relay, frontend/mp_net.cpp; Windows' volume mixer read, frontend/win_mixer.cpp.)
+        target_link_libraries(ssrecomp PRIVATE ws2_32 ole32)
+    endif()
+    # (PokeRace: the game's version for its relay, from tools/pc/build_all.sh; only mp_net.cpp rebuilds.)
+    if(SSR_BUILD)
+        set_source_files_properties(frontend/mp_net.cpp PROPERTIES COMPILE_DEFINITIONS SSR_BUILD=${SSR_BUILD})
+    endif()
+    # PokeRace: the DS's Wi-Fi (frontend/mp_wifi.cpp) through melonDS's user-mode network, which
+    # needs no administrator rights. Only these parts of melonDS's net code: its LAN and netplay
+    # want ENet, which nothing here uses.
+    add_subdirectory(melonDS/src/net/libslirp EXCLUDE_FROM_ALL)
+    add_library(ssr-net STATIC melonDS/src/net/Net.cpp melonDS/src/net/Net_Slirp.cpp melonDS/src/net/PacketDispatcher.cpp)
+    target_include_directories(ssr-net PUBLIC melonDS/src/net melonDS/src)
+    target_link_libraries(ssr-net PUBLIC core slirp)
+    target_link_libraries(ssrecomp PRIVATE ssr-net)
+    target_compile_definitions(ssrecomp PRIVATE SSR_WIFI)
     if(SSR_PNG)
         target_link_libraries(ssrecomp PRIVATE PNG::PNG)
     else()

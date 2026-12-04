@@ -1,6 +1,7 @@
 // ssrecomp frontend: boots the game on the melonDS core with an SDL2 window,
 // or headless with scripted input, screenshots and state hashes for testing.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@
 #include <sstream>
 #include <string>
 #include <chrono>
+#include <future>
 #include <thread>
 #include "sampler.h"
 #include <vector>
@@ -51,6 +53,7 @@
 #include "audiostretch.h"
 #include "gpucompose.h"
 #include "emuthread.h"
+#include "launcher.h"
 #include "pc_launcher.h"
 
 // WORLD ON GPU, the widescreen world drawn by the graphics chip (melonDS/src/GPU3D_WideGpu.h):
@@ -84,6 +87,10 @@
 #include "funcwatch.h"
 #include "bw1.h" // Pokemon Black and White's own layouts
 #include "bw2map.h" // Black 2 and White 2: more of the map loaded beside the player
+#include "multiplayer.h" // PokeRace: the other players on the overworld
+#include "mp_wifi.h" // PokeRace: the DS's Wi-Fi, for battles through the games' Nintendo WFC
+#include "music_mirror.h" // the music at normal speed while the game runs faster
+#include "win_mixer.h" // PokeRace: Windows' volume mixer muting the program, for the player's page
 #if defined(__SWITCH__) && defined(SSR_DEKO3D)
 #include "dekoprobe.h"
 #endif
@@ -210,6 +217,7 @@ void SaveDirty(const uint8_t* data, uint32_t len)
 enum
 {
     KEY_A, KEY_B, KEY_SELECT, KEY_START, KEY_RIGHT, KEY_LEFT, KEY_UP, KEY_DOWN, KEY_R, KEY_L, KEY_X, KEY_Y,
+    KEY_COUNT
 };
 
 struct ScriptEvent
@@ -237,15 +245,18 @@ struct PadState
 };
 
 #include "touchpad.h"
-#include "controls.h"
-#include "cheats.h"
+
+// The controller's buttons' names: in test scripts (pad:a) and the settings file (button_a=lb),
+// and on the CONTROLLER BUTTONS page (Xbox's names, as SDL gives every controller's).
+static const char* const PadButtonIds[PAD_COUNT] = { "a", "b", "x", "y", "back", "guide", "start", "ls", "rs", "lb", "rb",
+    "up", "down", "left", "right" };
+static const char* const PadButtonNames[PAD_COUNT] = { "A", "B", "X", "Y", "BACK", "GUIDE", "START", "LEFT STICK",
+    "RIGHT STICK", "LB", "RB", "D-PAD UP", "D-PAD DOWN", "D-PAD LEFT", "D-PAD RIGHT" };
 
 static int PadButtonFromName(const std::string& n)
 {
-    static const char* names[PAD_COUNT] = { "a", "b", "x", "y", "back", "guide", "start", "ls", "rs", "lb", "rb",
-        "up", "down", "left", "right" };
     for (int i = 0; i < PAD_COUNT; i++)
-        if (n == names[i]) return i;
+        if (n == PadButtonIds[i]) return i;
     return -1;
 }
 
@@ -312,6 +323,7 @@ static uint32_t TopChanges = 0;
 static int AudioPeak = 0;
 static double AudioSumSq = 0;
 static uint64_t AudioSamples = 0;
+static uint64_t AudioPadded = 0; // stereo samples of silence put in the game's own sound while it ran faster
 
 static uint64_t Fnv1a(const void* data, size_t len, uint64_t h = 0xcbf29ce484222325ull)
 {
@@ -469,6 +481,7 @@ struct Options
     bool logSections = false;
     bool noWide = false;                 // turn the widescreen 3D renderer off
     std::string funcs;                   // function table for a game that is not recompiled (tools/bw2/funcmap.py); with --interp or --jit
+    std::string raceFuncs;               // the race's few functions of a game watched by the recompiler's probes (SoulSilver, HeartGold)
     bool jit = false;                    // melonDS's JIT (a game that is not recompiled, built with SSR_JIT)
     bool forceField = false;             // test aid: treat every frame as the overworld (for games other than SoulSilver)
     bool benchCompose = false;           // headless: compose the merged picture every frame, to time it
@@ -553,6 +566,8 @@ static void Usage()
         "                       built with -DSSR_JIT=ON)\n"
         "  --funcs <file>       function table of a game that is not recompiled (Black 2:\n"
         "                       tools/bw2/funcmap.py); its layouts follow the functions that run\n"
+        "  --race-funcs <file>  the PokeRace's functions of SoulSilver or HeartGold (with --jit),\n"
+        "                       watched beside the probes their layouts need\n"
         "  --lockstep           run interpreter and recompiled code side by side and compare\n"
         "                       every ARM9 instruction (headless only)\n"
         "  --log <0-3>          core log level (0 = everything)\n");
@@ -592,6 +607,7 @@ static bool ParseArgs(int argc, char** argv, Options& o)
         else if (a == "--no-wide") o.noWide = true;
         else if (a == "--force-field") o.forceField = true;
         else if (a == "--funcs") o.funcs = next();
+        else if (a == "--race-funcs") o.raceFuncs = next();
         else if (a == "--jit") o.jit = true;
         else if (a == "--bench-compose") o.benchCompose = true;
         else if (a == "--no-auto-focus") o.autoFocus = false;
@@ -676,6 +692,38 @@ static void SetClock(NDS& nds, bool fixed)
         h = t.tm_hour; mi = t.tm_min; sec = t.tm_sec;
     }
     nds.RTC.SetDateTime(y, mo, d, h, mi, sec);
+}
+
+// PokeRace's same time for all (multiplayer.h RaceClock): the DS clock put at the organiser's time
+// when they part by more than two minutes. That is at the start, and again after the game was
+// held (the DS clock stands still with the emulation) or ran fast; a few seconds either way change
+// nothing in the game. Platinum's play time runs on another timer: it is not moved.
+static void FollowRaceClock(NDS& nds, int64_t race)
+{
+    int y, mo, d, h, mi, s;
+    nds.RTC.GetDateTime(y, mo, d, h, mi, s);
+    // (Seconds since 1970 of that date taken as UTC: Howard Hinnant's days_from_civil.)
+    const int64_t yy = y - (mo <= 2), era = (yy >= 0 ? yy : yy - 399) / 400, yoe = yy - era * 400;
+    const int64_t doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const int64_t ds = ((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400) + h * 3600 + mi * 60 + s;
+    if (std::llabs(ds - race) <= 300) return; // (5 minutes: a game at x2 drifts a minute a minute)
+    const time_t t = (time_t)race;
+    const struct tm u = *gmtime(&t);
+    nds.RTC.SetDateTime(u.tm_year + 1900, u.tm_mon + 1, u.tm_mday, u.tm_hour, u.tm_min, u.tm_sec);
+    fprintf(stderr, "[pokerace] DS clock set to the race's: %04d-%02d-%02d %02d:%02d\n", u.tm_year + 1900, u.tm_mon + 1,
+            u.tm_mday, u.tm_hour, u.tm_min);
+}
+
+// PokeRace's eternal night (mp_effects.h): the DS clock put at 22:00 whenever it is day, as every
+// Pokemon game since Gold reads the time of day from it (night from 20:00 to 4:00 in Gen 4). The
+// race's clock or the PC's takes over again once it is over (FollowRaceClock, SetClock).
+static void KeepNight(NDS& nds, bool& night)
+{
+    int y, mo, d, h, mi, s;
+    nds.RTC.GetDateTime(y, mo, d, h, mi, s);
+    if (h >= 4 && h < 20) nds.RTC.SetDateTime(y, mo, d, 22, mi, s);
+    if (!night) fprintf(stderr, "[pokerace] eternal night: the DS clock kept at night\n");
+    night = true;
 }
 
 // SoulSilver's widened battle picture (battlewide.h) in two halves, where its BattleWide has
@@ -843,7 +891,10 @@ static void ApplyRenderer3D(NDS& nds, bool gpu)
             soft->SetThreaded(true, nds.GPU);
 }
 
-static std::unique_ptr<NDS> MakeConsole(const std::vector<uint8_t>& rom, const std::vector<uint8_t>& sav, bool fixedClock)
+// wifi: this console has PokeRace's Wi-Fi, when pokerace.cfg turns it on (the played one, not
+// --lockstep's reference).
+static std::unique_ptr<NDS> MakeConsole(const std::vector<uint8_t>& rom, const std::vector<uint8_t>& sav, bool fixedClock,
+                                        bool wifi = false)
 {
     // Black 2 and White 2 (US) get 8 MB of main RAM, for their wider map (frontend/bw2map.h).
     const bool largeMainRAM = Bw2Map::WantsLargeRAM(rom);
@@ -870,6 +921,7 @@ static std::unique_ptr<NDS> MakeConsole(const std::vector<uint8_t>& rom, const s
         args.JIT = jit;
     }
     else args.JIT = std::nullopt;
+    if (wifi && MpWifi::On()) args.Firmware = MpWifi::MakeFirmware();
     auto nds = std::make_unique<NDS>(std::move(args));
 #ifdef JIT_ENABLED
     UseFastMem = UseJit && nds->JIT.FastMemoryEnabled();
@@ -1068,17 +1120,81 @@ static void Compose(const Layout& layout, int w, int h, const u32* top, const u3
     }
 }
 
-// DS buttons from the keyboard (the keys in CONTROLS, Controls::DefaultKey to start with).
-static uint32_t KeyboardKeys(const Controls::Bindings& b)
+// The keyboard's DS buttons, which KEYBOARD KEYS in the pause menu changes: a key for each, by
+// its place on the keyboard (SDL's scancodes, the USB keyboard codes, which the settings file
+// also holds), so that the defaults are in the same places whatever the keyboard's layout.
+using DsKeys = std::array<SDL_Scancode, KEY_COUNT>;
+static constexpr DsKeys DefaultDsKeys = {
+    SDL_SCANCODE_X, SDL_SCANCODE_Z, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_RETURN, // A B SELECT START
+    SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN,
+    SDL_SCANCODE_W, SDL_SCANCODE_Q, SDL_SCANCODE_S, SDL_SCANCODE_A, // R L X Y
+};
+// Their names, in the settings file (key_a=...) and on the KEYBOARD KEYS page (the overlay's
+// letters are all capitals).
+static const char* const DsKeyNames[KEY_COUNT] = { "a", "b", "select", "start", "right", "left", "up", "down", "r", "l", "x", "y" };
+
+// The DS button that has the key `s`, or -1. (Keys or, for CONTROLLER BUTTONS, a controller's
+// buttons.)
+template <class T>
+static constexpr int DsKeyOf(const std::array<T, KEY_COUNT>& keys, T s)
+{
+    for (int i = 0; i < KEY_COUNT; i++)
+        if (keys[i] == s) return i;
+    return -1;
+}
+
+// Gives the DS button `ds` the key `s`. A button that had that key takes `ds`'s old one, so that
+// every button keeps a key.
+template <class T>
+static constexpr void BindDsKey(std::array<T, KEY_COUNT>& keys, int ds, T s)
+{
+    const int other = DsKeyOf(keys, s);
+    if (other >= 0) keys[other] = keys[ds];
+    keys[ds] = s;
+}
+static_assert([] {
+    DsKeys k = DefaultDsKeys;
+    BindDsKey(k, KEY_UP, SDL_SCANCODE_W); // (W was R's key: R takes the up arrow)
+    return k[KEY_UP] == SDL_SCANCODE_W && k[KEY_R] == SDL_SCANCODE_UP && DsKeyOf(k, SDL_SCANCODE_X) == KEY_A;
+}(), "BindDsKey swaps the two buttons' keys");
+
+// Keys the frontend keeps for itself (the pause menu, screen layouts, the other screen, save
+// states, fullscreen, fast forward), which no DS button can have, nor a key SDL has no code for.
+static bool ReservedKey(SDL_Scancode s)
+{
+    switch (s)
+    {
+    case SDL_SCANCODE_UNKNOWN: case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_TAB: case SDL_SCANCODE_F1:
+    case SDL_SCANCODE_F2: case SDL_SCANCODE_F5: case SDL_SCANCODE_F8: case SDL_SCANCODE_F11: case SDL_SCANCODE_LSHIFT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// A key's name in the overlay's letters: as the keyboard's layout calls it (A on an AZERTY
+// keyboard for the key a US one calls Q), else as a US keyboard does, else its number.
+static std::string KeyName(SDL_Scancode s)
+{
+    for (const char* n : { SDL_GetKeyName(SDL_GetKeyFromScancode(s)), SDL_GetScancodeName(s) })
+    {
+        const std::string name = n;
+        if (!name.empty() && std::all_of(name.begin(), name.end(), [](char c) { return c == ' ' || Canvas::Glyph(c); }))
+            return name;
+    }
+    return "KEY " + std::to_string((int)s);
+}
+
+static uint32_t KeyboardKeys(const DsKeys& keys)
 {
     const Uint8* st = SDL_GetKeyboardState(nullptr);
-    static const int ds[12] = { KEY_A, KEY_B, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_START, KEY_SELECT,
-                                KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT }; // (Controls::A to RIGHT)
     uint32_t k = 0;
-    for (int a = Controls::A; a <= Controls::RIGHT; a++)
-        if (st[b.Key(a)]) k |= 1 << ds[a];
-    // (Backspace is SELECT too, unless it was given to something.)
-    if (st[SDL_SCANCODE_BACKSPACE] && b.ActionOfKey(SDL_SCANCODE_BACKSPACE) < 0) k |= 1 << KEY_SELECT;
+    for (int i = 0; i < KEY_COUNT; i++)
+        if (st[keys[i]]) k |= 1 << i;
+    // (Right Shift is a second SELECT, as it was before the keys could be changed, while SELECT
+    // keeps Backspace and no other button has Right Shift.)
+    if (st[SDL_SCANCODE_RSHIFT] && keys[KEY_SELECT] == SDL_SCANCODE_BACKSPACE && DsKeyOf(keys, SDL_SCANCODE_RSHIFT) < 0)
+        k |= 1 << KEY_SELECT;
     return k;
 }
 
@@ -1205,8 +1321,10 @@ static PadState ReadPad(Pads& pads)
     for (size_t k = 0; k < pads.joysticks.size(); k++)
     {
         SDL_Joystick* j = pads.joysticks[k];
-        for (int i = 0; i < SDL_JoystickNumButtons(j); i++)
-            if (const int in = Controls::JoyButtonInput(i); in >= 0) st.btn[in] |= SDL_JoystickGetButton(j, i) != 0;
+        static const int order[] = { PAD_A, PAD_B, PAD_X, PAD_Y, PAD_LB, PAD_RB, PAD_BACK, PAD_START };
+        const int n = std::min(SDL_JoystickNumButtons(j), (int)(sizeof(order) / sizeof(order[0])));
+        for (int i = 0; i < n; i++)
+            st.btn[order[i]] |= SDL_JoystickGetButton(j, i) != 0;
         if (SDL_JoystickNumHats(j) > 0)
         {
             const Uint8 h = SDL_JoystickGetHat(j, 0);
@@ -1227,60 +1345,48 @@ static PadState ReadPad(Pads& pads)
     return st;
 }
 
-// The controller as CONTROLS has it: each action's button (Controls::Bindings) pressed puts the
-// button that action has as it comes (Controls::DefaultPad) down, so the game, the menus and
-// START opening the menu all follow the new layout. A trigger given to a button is pressed past
-// half way; FAST FORWARD given to a button holds the right trigger right down. The left trigger
-// (the touch cursor's press) and the left stick's click (the next layout) stay where they are
-// unless an action took them.
-static PadState RemapPad(const PadState& p, const Controls::Bindings& b, bool byLabel)
+// The controller's DS buttons, which CONTROLLER BUTTONS in the pause menu changes: the button
+// for each, by its label (PAD_A is the button printed A).
+using DsPadButtons = std::array<int, KEY_COUNT>;
+static constexpr DsPadButtons DefaultDsPadButtons = {
+    PAD_A, PAD_B, PAD_BACK, PAD_START, PAD_RIGHT, PAD_LEFT, PAD_UP, PAD_DOWN, PAD_RB, PAD_LB, PAD_X, PAD_Y,
+};
+
+// The controller's button where the label `b` is used: itself, or with BUTTONS BY POSITION the
+// DS diamond's (right = A, bottom = B), its pairs swapped. (Its own inverse.)
+static constexpr int PadPosition(int b, bool byLabel)
 {
-    if (!b.PadCustom()) return p;
-    auto on = [&](int in) { return in < PAD_COUNT ? p.btn[in] : in == Controls::IN_LT ? p.lt > 0.5f : p.rt > 0.5f; };
-    PadState o = p;
-    for (bool& x : o.btn) x = false;
-    bool used[Controls::IN_COUNT] = {};
-    for (int a = 0; a < Controls::COUNT; a++)
+    if (byLabel) return b;
+    switch (b)
     {
-        const int in = b.Pad(a, byLabel);
-        if (in < 0) continue;
-        used[in] = true;
-        if (a == Controls::FAST) o.rt = in == Controls::IN_RT ? p.rt : on(in) ? 1.0f : 0.0f;
-        else o.btn[Controls::DefaultPad(a, byLabel)] |= on(in);
+    case PAD_A: return PAD_B;
+    case PAD_B: return PAD_A;
+    case PAD_X: return PAD_Y;
+    case PAD_Y: return PAD_X;
+    default: return b;
     }
-    o.btn[PAD_LS] = !used[Controls::IN_LS] && p.btn[PAD_LS];
-    o.lt = used[Controls::IN_LT] ? 0.0f : p.lt;
-    return o;
 }
+static_assert(PadPosition(PadPosition(PAD_X, false), false) == PAD_X && PadPosition(PAD_A, false) == PAD_B,
+              "BY POSITION swaps the diamond's pairs");
 
-// The input first pressed in `now` that was not in `before` (Controls::IN_*), or -1: what is
-// pressed for a binding in CONTROLS.
-static int NewPadInput(const PadState& now, const PadState& before)
+// Buttons the frontend keeps for itself, which no DS button can have: Guide (the pause menu)
+// and, with STICK TOUCH CURSOR, the sticks' clicks (the other screen, the screen layout).
+static bool ReservedPadButton(int b, bool padTouch)
 {
-    for (int i = 0; i < PAD_COUNT; i++)
-        if (now.btn[i] && !before.btn[i]) return i;
-    if (now.lt > 0.5f && before.lt <= 0.5f) return Controls::IN_LT;
-    if (now.rt > 0.5f && before.rt <= 0.5f) return Controls::IN_RT;
-    return -1;
+    return b == PAD_GUIDE || (padTouch && (b == PAD_LS || b == PAD_RS));
 }
 
-// DS buttons from the controller. With byLabel the button printed "A" is A on any pad;
-// otherwise the DS diamond is mapped by position (right = A, bottom = B).
-static uint32_t PadKeys(const PadState& p, bool byLabel)
+// DS buttons from the controller: each from its button (CONTROLLER BUTTONS), by label or by
+// position (BUTTONS). The left stick moves as the D-pad, whatever buttons the directions have.
+static uint32_t PadKeys(const PadState& p, bool byLabel, const DsPadButtons& buttons)
 {
     uint32_t k = 0;
-    if (p.btn[byLabel ? PAD_A : PAD_B]) k |= 1 << KEY_A;
-    if (p.btn[byLabel ? PAD_B : PAD_A]) k |= 1 << KEY_B;
-    if (p.btn[byLabel ? PAD_X : PAD_Y]) k |= 1 << KEY_X;
-    if (p.btn[byLabel ? PAD_Y : PAD_X]) k |= 1 << KEY_Y;
-    if (p.btn[PAD_LB]) k |= 1 << KEY_L;
-    if (p.btn[PAD_RB]) k |= 1 << KEY_R;
-    if (p.btn[PAD_START]) k |= 1 << KEY_START;
-    if (p.btn[PAD_BACK]) k |= 1 << KEY_SELECT;
-    if (p.btn[PAD_UP] || p.ly < -0.5f) k |= 1 << KEY_UP;
-    if (p.btn[PAD_DOWN] || p.ly > 0.5f) k |= 1 << KEY_DOWN;
-    if (p.btn[PAD_LEFT] || p.lx < -0.5f) k |= 1 << KEY_LEFT;
-    if (p.btn[PAD_RIGHT] || p.lx > 0.5f) k |= 1 << KEY_RIGHT;
+    for (int i = 0; i < KEY_COUNT; i++)
+        if (p.btn[PadPosition(buttons[i], byLabel)]) k |= 1 << i;
+    if (p.ly < -0.5f) k |= 1 << KEY_UP;
+    if (p.ly > 0.5f) k |= 1 << KEY_DOWN;
+    if (p.lx < -0.5f) k |= 1 << KEY_LEFT;
+    if (p.lx > 0.5f) k |= 1 << KEY_RIGHT;
     return k;
 }
 
@@ -1300,6 +1406,8 @@ struct Settings
     // RES WHEN BUSY). Kept as busy_detail: the auto_detail an older version saved was on by default.
     bool autoDetail = false;
     bool byLabel = true;
+    DsKeys dsKeys = DefaultDsKeys; // the keyboard's DS buttons (KEYBOARD KEYS)
+    DsPadButtons padButtons = DefaultDsPadButtons; // the controller's (CONTROLLER BUTTONS)
     bool fps60 = true;
     // Right stick as a touch cursor, left trigger as the press (the right one fast forwards),
     // and the stick clicks that switch screens. Off unless asked for: brushing the stick put
@@ -1313,6 +1421,13 @@ struct Settings
     // second, so a faster fast forward where drawing it is the limit). Off on a PC (the PC
     // defaults below), where it is a setting: FAST FORWARD LOW RES.
     bool ffLowRes = true;
+    // While the game runs faster (fast forward, a race's speed rules), its music at normal
+    // speed (music_mirror.h): FAST FORWARD MUSIC.
+    bool ffMusic = true;
+    // The music's volume (0 to 100) and the music off, sound effects and cries left as they are:
+    // MUSIC VOLUME, and a PokeRace player's page (Multiplayer::SyncMusic).
+    int musicVolume = 100;
+    bool musicOff = false;
     bool cpuBoost = true; // Switch only: the processor's boost mode (see SwitchPlatform)
     bool jit = true;      // Switch, games that are not recompiled: melonDS's JIT (read at start-up)
     bool fastMem = true;  // ... and its fast memory (also read at start-up)
@@ -1337,7 +1452,6 @@ struct Settings
     int battleButtons = 1;
     // The PC all-games program: the window's size when it last closed (0: 1280x720, a wide view).
     int windowW = 0, windowH = 0;
-    Controls::Bindings controls; // CONTROLS (controls.h): map_key_* and map_pad_* lines
 
     void Load(const std::string& path)
     {
@@ -1361,7 +1475,6 @@ struct Settings
             size_t eq = line.find('=');
             if (eq == std::string::npos) return;
             std::string k = line.substr(0, eq), v = line.substr(eq + 1);
-            if (controls.Apply(k, v)) return;
             // "view" replaced the older "layout" key when the merged view became the default.
             if (k == "view") layout = v;
             else if (k == "large_screen") focusMode = v == "top" ? 1 : v == "bottom" ? 2 : 0;
@@ -1376,6 +1489,9 @@ struct Settings
             else if (k == "pad_touch") padTouch = v == "1";
             else if (k == "show_fps") showFps = v == "1";
             else if (k == "ff_low_res") ffLowRes = v == "1";
+            else if (k == "ff_music") ffMusic = v != "0";
+            else if (k == "music_volume") musicVolume = std::clamp(atoi(v.c_str()), 0, 100);
+            else if (k == "music_off") musicOff = v == "1";
             else if (k == "start_button") startMenu = v != "ds";
             else if (k == "cpu_boost") cpuBoost = v == "1";
             else if (k == "jit") jit = v == "1";
@@ -1387,6 +1503,22 @@ struct Settings
             else if (k == "wide_gpu") wideGpu = v == "1";
             else if (k == "ds3d_gpu") ds3dGpu = v != "0";
             else if (k == "battle_buttons") battleButtons = v == "corner" ? 0 : v == "panel" ? 2 : 1;
+            else if (k.rfind("key_", 0) == 0)
+            {
+                // (A scancode's number; one the frontend keeps for itself is not taken.)
+                const int s = atoi(v.c_str());
+                for (int i = 0; i < KEY_COUNT; i++)
+                    if (k == "key_" + std::string(DsKeyNames[i]) && s > 0 && s < SDL_NUM_SCANCODES && !ReservedKey((SDL_Scancode)s))
+                        BindDsKey(dsKeys, i, (SDL_Scancode)s);
+            }
+            else if (k.rfind("button_", 0) == 0)
+            {
+                // (A controller button's name, as in test scripts; Guide is the menu's.)
+                const int b = PadButtonFromName(v);
+                for (int i = 0; i < KEY_COUNT; i++)
+                    if (k == "button_" + std::string(DsKeyNames[i]) && b >= 0 && b != PAD_GUIDE)
+                        BindDsKey(padButtons, i, b);
+            }
             else if (k == "window")
             {
                 const size_t x = v.find('x');
@@ -1418,9 +1550,16 @@ struct Settings
         f << "pad_touch=" << (padTouch ? 1 : 0) << "\n";
         f << "show_fps=" << (showFps ? 1 : 0) << "\n";
         f << "ff_low_res=" << (ffLowRes ? 1 : 0) << "\n";
+        f << "ff_music=" << (ffMusic ? 1 : 0) << "\n";
+        f << "music_volume=" << musicVolume << "\n";
+        f << "music_off=" << (musicOff ? 1 : 0) << "\n";
         f << "start_button=" << (startMenu ? "menu" : "ds") << "\n";
         f << "battle_buttons=" << (battleButtons == 0 ? "corner" : battleButtons == 2 ? "panel" : "strip") << "\n";
-        controls.Save(f);
+        // (Only the keyboard's keys that were changed, so that the others follow the defaults.)
+        for (int i = 0; i < KEY_COUNT; i++)
+            if (dsKeys[i] != DefaultDsKeys[i]) f << "key_" << DsKeyNames[i] << "=" << (int)dsKeys[i] << "\n";
+        for (int i = 0; i < KEY_COUNT; i++)
+            if (padButtons[i] != DefaultDsPadButtons[i]) f << "button_" << DsKeyNames[i] << "=" << PadButtonIds[padButtons[i]] << "\n";
 #ifdef SSR_PC_LAUNCHER
         if (windowW > 0 && windowH > 0) f << "window=" << windowW << "x" << windowH << "\n";
 #endif
@@ -1474,17 +1613,33 @@ static void BlendCanvas(const Canvas& c, std::vector<uint32_t>& img)
     }
 }
 
+// The core's state, taken while the emulation is idle; PutSnapshot may then write it from any
+// thread (PokeRace's auto-save does, every 10 s: 20 MB written here would stop the game a frame).
+static std::unique_ptr<Savestate> TakeSnapshot(NDS& nds)
+{
+    auto st = std::make_unique<Savestate>();
+    if (!nds.DoSavestate(st.get()) || st->Error) return nullptr;
+    st->Finish();
+    return st;
+}
+
+static bool PutSnapshot(const Savestate& st, const std::string& path, uint32_t frame)
+{
+    // (Written beside it, then put in its place: a game closed while it is written keeps the
+    // snapshot it had. PokeRace's auto-save is written just when that may happen.)
+    const std::string part = path + ".part";
+    FILE* f = fopen(part.c_str(), "wb");
+    if (!f) return false;
+    bool ok = fwrite(&frame, 4, 1, f) == 1 && fwrite(st.Buffer(), 1, st.Length(), f) == st.Length();
+    ok = fclose(f) == 0 && ok;
+    std::remove(path.c_str()); // (rename does not replace a file on Windows)
+    return ok && std::rename(part.c_str(), path.c_str()) == 0;
+}
+
 static bool WriteSnapshot(NDS& nds, const std::string& path, uint32_t frame)
 {
-    Savestate st;
-    if (!nds.DoSavestate(&st) || st.Error) return false;
-    st.Finish();
-    FILE* f = fopen(path.c_str(), "wb");
-    if (!f) return false;
-    fwrite(&frame, 4, 1, f);
-    fwrite(st.Buffer(), 1, st.Length(), f);
-    fclose(f);
-    return true;
+    const auto st = TakeSnapshot(nds);
+    return st && PutSnapshot(*st, path, frame);
 }
 
 // Snapshot file: 4-byte frame number, then the core's savestate.
@@ -1569,6 +1724,9 @@ int main(int argc, char** argv)
     // Pokemon SoulSilver (US): its new game's first menu is skipped (see where keys are sent).
     // (HeartGold too: the same game where it matters here.)
     const bool soulSilverRom = rom.size() > 0x10 && (memcmp(&rom[0x0C], "IPGE", 4) == 0 || memcmp(&rom[0x0C], "IPKE", 4) == 0);
+    // The window is named after the game in the ROM (its code), whether it was chosen from the
+    // game list or given on the command line.
+    const Launcher::KnownGame* knownGame = rom.size() > 0x10 ? Launcher::Known(std::string((const char*)&rom[0x0C], 4)) : nullptr;
     if (rom.empty())
     {
         fprintf(stderr, "cannot read ROM: %s\n", opt.rom.c_str());
@@ -1577,19 +1735,16 @@ int main(int argc, char** argv)
 
     std::vector<uint8_t> sav = ReadFile(opt.save);
     fprintf(stderr, "ROM %s: %zu bytes; save %s: %zu bytes\n", opt.rom.c_str(), rom.size(), opt.save.c_str(), sav.size());
-    auto nds = MakeConsole(rom, sav, opt.headless);
-    if (!nds) return 1;
-    // Cheats (cheats.h): from the cheats folder beside the saves, the ones that are on running
-    // from the start. (Not in a lockstep test, which compares two runs of the game as it is.)
-    Cheats::List cheats;
-    const std::string gameCode = rom.size() >= 0x200 ? std::string((const char*)&rom[0x0C], 4) : std::string();
-    if (!opt.lockstep && rom.size() >= 0x200)
     {
-        cheats.Load(Cheats::FolderFor(opt.save), gameCode, rom.data());
-        cheats.Apply(nds->AREngine);
-        fprintf(stderr, "[cheats] %zu for %s in %s, %d on\n", cheats.items.size(), gameCode.c_str(), cheats.folder.c_str(), cheats.On());
-        for (const std::string& src : cheats.sources) fprintf(stderr, "[cheats]   from %s\n", src.c_str());
+        // PokeRace's Wi-Fi (frontend/mp_wifi.h): pokerace.cfg beside the settings, the console's
+        // firmware beside the save.
+        const size_t s = opt.save.find_last_of("/\\");
+        const std::string saveDir = s == std::string::npos ? "." : opt.save.substr(0, s);
+        MpWifi::Setup(opt.config.empty() ? saveDir + "/ssrecomp.cfg" : opt.config, saveDir);
     }
+    auto nds = MakeConsole(rom, sav, opt.headless, true);
+    if (!nds) return 1;
+    MpWifi::Start();
 #ifdef __SWITCH__
     if (UseJit) fprintf(stderr, "[switch] fast memory: %s\n", UseFastMem ? "on" : "off");
 #endif
@@ -1620,6 +1775,10 @@ int main(int argc, char** argv)
     // on the interpreter instead of recompiled-code probes.
     static FuncWatch funcWatch;
     const bool funcWatchOn = !opt.funcs.empty() && funcWatch.Load(opt.funcs);
+    // SoulSilver and HeartGold on the JIT: the race's own functions (--race-funcs), watched beside
+    // the recompiler's probes their layouts need (FuncWatch::AttachAfter, below).
+    static FuncWatch raceWatch;
+    bool raceWatchOn = false;
     // A SoulSilver build without the recompiled code (tools/soulsilver/tables_only.py) started
     // without --jit or --interp: the interpreter, rather than calling code that is not there.
     if (nds->ARM9.RecompEnable && !ref && rc_num_chunks && !rc_chunks[0].fn)
@@ -1700,6 +1859,8 @@ int main(int argc, char** argv)
     std::string dir = slash == std::string::npos ? "." : opt.save.substr(0, slash);
     if (opt.config.empty()) opt.config = dir + "/ssrecomp.cfg";
     const std::string quickState = opt.save + ".state";
+    const std::string raceState = opt.save + ".race.state"; // PokeRace's auto-save (multiplayer.h)
+    std::future<bool> raceStateWrite; // its file being written (waited for when the game closes)
 
     Settings cfg;
 #ifdef __SWITCH__
@@ -1895,15 +2056,12 @@ int main(int argc, char** argv)
         LayoutNativeSize(layout, w, h);
         w *= opt.scale;
         h *= opt.scale;
-        const char* windowTitle = "Pokemon SoulSilver";
+        const char* windowTitle = knownGame ? knownGame->name : "Pokemon DS";
 #ifdef SSR_PC_LAUNCHER
         // The PC all-games program: a wide window (the widescreen view follows the window's
-        // shape), as large as it was last time, named after the game.
+        // shape), as large as it was last time.
         w = cfg.windowW >= 320 && cfg.windowH >= 240 ? cfg.windowW : 1280;
         h = cfg.windowW >= 320 && cfg.windowH >= 240 ? cfg.windowH : 720;
-        static std::string gameTitle;
-        gameTitle = PcLauncher::GameName();
-        if (!gameTitle.empty()) windowTitle = gameTitle.c_str();
 #endif
         window = SDL_CreateWindow(windowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
             w, h,
@@ -1921,15 +2079,7 @@ int main(int argc, char** argv)
 #elif !defined(_WIN32)
         if (!getenv("SDL_RENDER_DRIVER")) SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
 #endif
-        Uint32 rendererFlags = SDL_RENDERER_ACCELERATED;
-#if defined(__APPLE__)
-        // A Mac: its pictures handed over in step with the screen (Metal's display sync), so no
-        // tearing in fullscreen, where macOS can send them to the screen without its compositor.
-        // The frames keep their own pace (nextTick, 59.8 a second): one a little under the
-        // screen's 60 never waits for it, with Metal's three pictures in flight.
-        rendererFlags |= SDL_RENDERER_PRESENTVSYNC;
-#endif
-        renderer = SDL_CreateRenderer(window, -1, rendererFlags);
+        renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
 #ifdef SSR_GPU3D
         // (Its OpenGL context, which the 3D on the graphics chip hands back after each turn.)
         if (renderer) SsrSetSdlContext(window, SDL_GL_GetCurrentContext());
@@ -2057,18 +2207,6 @@ int main(int argc, char** argv)
     // puts along the bottom of the top screen gives that away; while this counts down, the
     // menu layout is used although the task's probe is still silent.
     int menuReturn = 0;
-    // SoulSilver and HeartGold: the Running Shoes button. The game has it on the touch screen
-    // beside its menu (x 182-255, y 89-130), but greys it out while the X menu is open, and the
-    // single-screen view shows the touch screen only then. So its picture is kept from the last
-    // frame it was seen (shoesPix, shoesOn: running on) and drawn next to the X menu, where Y or
-    // a touch on it toggles it: the menu is closed (B), the button touched, and the menu opened
-    // again (X), one step after another (shoesStep, from shoesStepAt).
-    static const int SHOES_X = 182, SHOES_Y = 89, SHOES_W = 74, SHOES_H = 42;
-    std::vector<uint32_t> shoesPix(SHOES_W * SHOES_H);
-    bool shoesSeen = false, shoesOn = false;
-    int shoesStep = 0;
-    uint32_t shoesStepAt = 0;
-    float shoesRect[4] = {}; // where it was last drawn, in the view's units (x, y, w, h); w 0: not shown
     // Frames in a row in which the battle's touch screen showed something that is neither
     // of the menus with a layout of their own nor the idle backdrop.
     int battleUnknown = 0;
@@ -2182,6 +2320,7 @@ int main(int argc, char** argv)
     Bw1Layouts bw1; // Pokemon Black and White's own layouts (frontend/bw1.h; nothing for other games)
     Bw2Map bw2map;  // Black 2: more of the map loaded beside the player (frontend/bw2map.h)
     PtFuncs pt;     // Pokemon Platinum's functions (frontend/platinum.h; nothing for other games)
+    Multiplayer mp; // PokeRace: the other players on the overworld (frontend/multiplayer.h; off without pokerace.cfg)
     if (funcWatchOn)
     {
         std::vector<std::string> bw2Names;
@@ -2245,11 +2384,21 @@ int main(int argc, char** argv)
                 if (fseek(rf, 0x0C, SEEK_SET) != 0 || fread(code, 1, 4, rf) != 4) code[0] = 0;
                 fclose(rf);
             }
+            ToBaseGameCode(code);
             bw2map.Init(code, funcWatch, bw2Names, *nds, cfg.wide && cfg.wideMap);
         }
+        mp.Init(opt.config, opt.rom, &funcWatch, bw2Names, *nds); // (before Attach: it watches a function too)
         // Only these are watched (all functions for --trace-funcs).
         funcWatch.Attach(*nds, opt.traceFuncsAt.empty() ? bw2Names : std::vector<std::string>());
         fprintf(stderr, "[bw2] field %d, menu %d, bag %d, battle %d\n", bw2.field, bw2.fieldMenu, bw2.bag, bw2.battle);
+    }
+    else
+    {
+        std::vector<std::string> raceNames;
+        raceWatchOn = !opt.raceFuncs.empty() && !nds->ARM9.RecompEnable && rc_num_chunks && raceWatch.Load(opt.raceFuncs);
+        mp.Init(opt.config, opt.rom, raceWatchOn ? &raceWatch : nullptr, raceNames, *nds);
+        raceWatchOn = raceWatchOn && !raceNames.empty();
+        if (raceWatchOn) raceWatch.AttachAfter(*nds, raceNames);
     }
     Scene lastKnownBw2;
     uint32_t lastKnownBw2Frame = 0;
@@ -3137,17 +3286,6 @@ int main(int argc, char** argv)
             sc.bgX = 2;
             sc.bgY = 96;
         }
-        else if (appActive("TitleScreen") && !AutoFocus::Blank(screens[0].pixels) && !AutoFocus::Blank(screens[1].pixels))
-            // The title screen (the logo above, Ho-Oh or Lugia flying below): the two side by
-            // side, as the other games show theirs, instead of the logo alone. (Not the opening
-            // movie: its two screens are one tall picture, the sky above the sea.)
-            sc = Stack("title", { Crop(0, 0, 0, 256, 192), Crop(1, 0, 0, 256, 192) }, true, viewWidth);
-        else if (appActive("IntroMovie") && !AutoFocus::Blank(screens[1].pixels))
-            // The opening movie: its two screens are one tall picture (the night sky above, the
-            // sea with the moon and the legendary bird below, where most of it happens), shown
-            // as on a DS, one above the other; the bottom one alone while the top is one colour.
-            sc = AutoFocus::Blank(screens[0].pixels) ? Stack("movie", { Crop(1, 0, 0, 256, 192) }, false, viewWidth)
-                                                      : Stack("movie", { Crop(0, 0, 0, 256, 192), Crop(1, 0, 0, 256, 192) }, false, viewWidth);
         else if (appActive("PokemonSummary") && AutoFocus::Blank(screens[0].pixels))
             // Fading in or out: black, not the card's empty frames on black.
             only("summary", 0);
@@ -3723,6 +3861,9 @@ int main(int argc, char** argv)
     BattleWide battleWide;
     const bool cpuCompose = getenv("SSR_CPU_COMPOSE") != nullptr;
     int mergedTexW = 0, mergedTexH = 0;
+    // (PokeRace's upside-down malus: the game's picture drawn here, then turned round onto the window.)
+    SDL_Texture* flipTex = nullptr;
+    int flipTexW = 0, flipTexH = 0;
 
     // Test navigator (--nav): walks the player to a list of tiles, learning which moves
     // are blocked as it goes and routing around them.
@@ -3854,20 +3995,63 @@ int main(int argc, char** argv)
 
     Canvas canvas;
     Menu menu;
-    // The pause menu's items (menuIds: the item in each row) and its pages (menuPage): the menu
-    // itself, then DISPLAY, GRAPHICS and CONTROLS, and in CONTROLS the keys and buttons
-    // (PAGE_KEYS, controls.h). Items a platform does not have are left out of its pages.
     enum
     {
-        M_RESUME, M_LAYOUT, M_LARGE, M_FPS60, M_FULLSCREEN, M_SMOOTH, M_WIDE, M_WIDEMAP, M_BATTLEBUTTONS,
-        M_WIDELINES, M_AUTODETAIL, M_WIDEGPU, M_GPU3D, M_SHOWFPS, M_BUTTONS, M_PADTOUCH, M_EMULATION,
-        M_CONTROLS, M_STARTBTN, M_FAST, M_FFLOWRES, M_SAVESTATE, M_LOADSTATE, M_RESET, M_QUIT,
-        M_DISPLAY, M_GRAPHICS, M_CONTROLMENU, M_BACK, M_CHEATS, M_NOTHING,
-        M_CHEAT0 = 1000 // (M_CHEAT0 + i: cheat i, CHEATS)
+        M_RESUME,
+#ifndef __SWITCH__
+        M_LAYOUT, M_LARGE,
+#endif
+        M_FPS60,
+#if !defined(__SWITCH__) && !defined(__ANDROID__)
+        M_FULLSCREEN,
+#endif
+        M_SMOOTH, M_WIDE, M_WIDEMAP, M_BATTLEBUTTONS, M_WIDELINES, M_AUTODETAIL,
+#if SSR_WORLD_ON_GPU && !defined(__SWITCH__)
+        // (On the Switch always on: its fallback after a start that did not keep going is for
+        // that start only, see StartWideGpu's marker.)
+        M_WIDEGPU,
+#endif
+#if SSR_MENU_GPU3D
+        M_GPU3D,
+#endif
+        M_SHOWFPS,
+#ifndef __SWITCH__
+        M_BUTTONS,
+#endif
+#if !defined(__SWITCH__) && !defined(__ANDROID__)
+        M_PADTOUCH, // (the Switch and phones have their touch screens)
+        M_KEYS,
+        M_PADKEYS,
+#endif
+#if SSR_MENU_EMULATION
+        M_EMULATION,
+#endif
+        M_STARTBTN,
+        M_FAST,
+        M_FFMUSIC,
+        M_MUSICVOL,
+#if !defined(__SWITCH__) && !defined(__ANDROID__)
+        M_FFLOWRES,
+#endif
+        M_SAVESTATE, M_LOADSTATE, M_RESET, M_QUIT
     };
-    enum { PAGE_MAIN, PAGE_KEYS, PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_CONTROLS, PAGE_CHEATS };
-    std::vector<int> menuIds;
     bool fastLock = false;
+    // KEYBOARD KEYS: its page of the menu (its rows in this order, then RESET TO DEFAULTS and
+    // BACK), the DS button waiting for a key (-1: none) and a key refused for it. CONTROLLER
+    // BUTTONS is the same page (padPage) for a controller's buttons.
+    static const int keyRows[KEY_COUNT] = { KEY_A, KEY_B, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_START, KEY_SELECT, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT };
+    bool keysPage = false, padPage = false;
+    int keyWait = -1;
+    SDL_Scancode keyRefused = SDL_SCANCODE_UNKNOWN;
+    int padRefused = -1;
+    // A DS button's row: its key or button, or what the page waits for.
+    auto keyRowValue = [&](int ds) -> std::string {
+        if (padPage)
+            return ds != keyWait ? PadButtonNames[PadPosition(cfg.padButtons[ds], cfg.byLabel)]
+                : padRefused >= 0 ? std::string(PadButtonNames[padRefused]) + " IS TAKEN" : "PRESS A BUTTON";
+        return ds != keyWait ? KeyName(cfg.dsKeys[ds])
+            : keyRefused != SDL_SCANCODE_UNKNOWN ? KeyName(keyRefused) + " IS TAKEN" : "PRESS A KEY";
+    };
     double ffFrameMs = 0; // emulation time of one frame while fast forwarding (see speed)
     // World detail choices: the most lines the widescreen 3D is drawn at (192 is the DS's own).
     static const int detailLines[] = { 192, 288, 384, 540, 720, 1080, 1440, 2160 };
@@ -3877,159 +4061,97 @@ int main(int argc, char** argv)
         while (i + 1 < detailCount && detailLines[i + 1] <= cfg.wideLines) i++;
         return i;
     };
-    // CONTROLS (controls.h): a page of the pause menu with each action's key or button. Choosing
-    // one waits for the key or button to give it (capturing, until captureUntil; a controller's
-    // buttons must all be let go first, captureReleased); ESC, or 5 seconds, leaves it as it was.
-    // CHANGING says which is shown and changed, the keyboard's keys or a controller's buttons.
-    int menuPage = 0; // PAGE_*
-#ifdef __SWITCH__
-    const bool ctlHasKeyboard = false; // (the Switch: a controller only)
-#else
-    const bool ctlHasKeyboard = true;
-#endif
-    bool ctlKeyboard = false;
-    int capturing = -1;
-    uint32_t captureUntil = 0;
-    bool captureReleased = false;
-    bool navHoldOff = false; // (the button just given: ignored by the menu until let go)
-    PadState physPad, prevPhysPad; // the controller as it is, before RemapPad
-    const int ctlRow0 = ctlHasKeyboard ? 1 : 0; // the first action's row
-    const int ctlRowReset = ctlRow0 + Controls::COUNT, ctlRowBack = ctlRowReset + 1;
     auto buildMenu = [&]() {
-        if (menuPage == PAGE_KEYS)
+        if (keysPage)
         {
-            menuIds.clear();
-            // (The names on the first controller connected: Xbox's, PlayStation's or Nintendo's.)
-            const int padStyle = Controls::StyleOf(pads.controllers.empty() ? nullptr : pads.controllers[0]);
             menu.items.clear();
-            if (ctlHasKeyboard) menu.items.push_back({ "CHANGING", ctlKeyboard ? "KEYBOARD" : "CONTROLLER" });
-            for (int a = 0; a < Controls::COUNT; a++)
-            {
-                std::string v = capturing == a ? (ctlKeyboard ? "PRESS A KEY" : "PRESS A BUTTON")
-                              : ctlKeyboard ? Controls::KeyName(cfg.controls.Key(a))
-                                            : Controls::InputName(cfg.controls.Pad(a, cfg.byLabel), padStyle);
-                menu.items.push_back({ Controls::ActionName(a), v });
-            }
-            menu.items.push_back({ "RESET ALL", "" });
+            for (int ds : keyRows)
+                menu.items.push_back({ DsKeyNames[ds], keyRowValue(ds), false });
+            menu.items.push_back({ "RESET TO DEFAULTS", "" });
             menu.items.push_back({ "BACK", "" });
             return;
         }
 #ifndef __SWITCH__
         static const char* large[] = { "AUTO", "TOP", "BOTTOM" };
 #endif
-        menu.items.clear();
-        menuIds.clear();
-        auto add = [&](int id, const char* label, const std::string& value) {
-            menu.items.push_back({ label, value });
-            menuIds.push_back(id);
-        };
-        auto onOff = [](bool on) { return std::string(on ? "ON" : "OFF"); };
-        if (menuPage == PAGE_MAIN)
-        {
-            add(M_RESUME, "RESUME", "");
-            add(M_SAVESTATE, "SAVE STATE", "");
-            add(M_LOADSTATE, "LOAD STATE", "");
-            add(M_FAST, "FAST FORWARD", onOff(fastLock));
-            add(M_DISPLAY, "DISPLAY", "");
-            add(M_GRAPHICS, "GRAPHICS", "");
-            add(M_CONTROLMENU, "CONTROLS", "");
-            add(M_CHEATS, "CHEATS", cheats.On() ? std::to_string(cheats.On()) + " ON" : "");
-            add(M_RESET, "RESET GAME", "");
-            add(M_QUIT, "QUIT", "");
-        }
-        else if (menuPage == PAGE_DISPLAY)
-        {
+        menu.items = {
+            { "RESUME", "" },
 #ifndef __SWITCH__
             // (The Switch always shows the one wide screen these layouts are built around.)
-            add(M_LAYOUT, "SCREEN LAYOUT", LayoutName(layout.mode));
-            add(M_LARGE, "LARGE SCREEN", large[focus.mode]);
-#if !defined(__ANDROID__)
-            // (Always full screen on the Switch and phones. Borderless: a window the size of the
-            // screen, so other windows come up at once.)
-            add(M_FULLSCREEN, "BORDERLESS FULLSCREEN", onOff(cfg.fullscreen));
+            { "SCREEN LAYOUT", LayoutName(layout.mode) },
+            { "LARGE SCREEN", large[focus.mode] },
+#endif
+            { "60 FPS", cfg.fps60 ? "ON" : "OFF" },
+#ifndef __SWITCH__
+            // (Always full screen on the Switch. CPU BOOST was here: the system kept taking
+            // its boost mode away, so the game dropped frames; sys-clk sets the clocks there.)
+#ifndef __ANDROID__
+            // (Borderless: a window the size of the screen, so other windows come up at once.)
+            { "BORDERLESS FULLSCREEN", cfg.fullscreen ? "ON" : "OFF" },
 #endif
 #endif
-            add(M_SMOOTH, "SMOOTH SCALING", onOff(cfg.smooth));
-            // (Black and Black 2; SoulSilver has a layout of its own. Black 2 has no STRIP.)
-            add(M_BATTLEBUTTONS, "BATTLE BUTTONS",
-                !funcWatchOn || pt.on ? "-" : cfg.battleButtons == 2 ? "PANEL" : cfg.battleButtons == 0 || !bw1.on ? "CORNER" : "STRIP");
-            add(M_SHOWFPS, "FPS COUNTER", onOff(cfg.showFps));
-            add(M_BACK, "BACK", "");
-        }
-        else if (menuPage == PAGE_GRAPHICS)
-        {
-            add(M_FPS60, "60 FPS", onOff(cfg.fps60));
-            add(M_WIDE, "WIDESCREEN WORLD", onOff(cfg.wide));
+            { "SMOOTH SCALING", cfg.smooth ? "ON" : "OFF" },
+            { "WIDESCREEN WORLD", cfg.wide ? "ON" : "OFF" },
             // (Black, White, Black 2 and White 2. The game sets its memory up for it as it
             // starts, so a change waits for the next start.)
-            add(M_WIDEMAP, "WIDE MAP LOADING", !bw2map.Supported() ? "-" : onOff(cfg.wideMap) + (cfg.wideMap != bw2map.on ? " (NEXT START)" : ""));
+            { "WIDE MAP LOADING", !bw2map.Supported() ? "-" : std::string(cfg.wideMap ? "ON" : "OFF") +
+                (cfg.wideMap != bw2map.on ? " (NEXT START)" : "") },
+            // (Black and Black 2; SoulSilver has a layout of its own. Black 2 has no STRIP.)
+            { "BATTLE BUTTONS", !funcWatchOn || pt.on ? "-" : cfg.battleButtons == 2 ? "PANEL" : cfg.battleButtons == 0 || !bw1.on ? "CORNER" : "STRIP" },
 #ifdef __SWITCH__
-            add(M_WIDELINES, "WORLD DETAIL", std::to_string(detailLines[detailIndex()]));
+            { "WORLD DETAIL", std::to_string(detailLines[detailIndex()]) },
             // ON: fewer lines than WORLD DETAIL for a moment where drawing them cannot keep up
             // (a move's animation full of effects), so that the game does not slow down.
-            add(M_AUTODETAIL, "LOWER DETAIL WHEN BUSY", onOff(cfg.autoDetail));
+            { "LOWER DETAIL WHEN BUSY", cfg.autoDetail ? "ON" : "OFF" },
 #else
             // (The same setting, named as on a PC's other games: the lines the 3D world is drawn
             // with, as a screen resolution.)
-            {
+            { "3D RESOLUTION", [&] {
                 const int l = detailLines[detailIndex()];
-                add(M_WIDELINES, "3D RESOLUTION", std::to_string(l) + "P" + (l == 192 ? " (DS)" : l == 1440 ? " (2K)" : l == 2160 ? " (4K)" : ""));
-            }
-            add(M_AUTODETAIL, "LOWER RES WHEN BUSY", onOff(cfg.autoDetail));
+                return std::to_string(l) + "P" + (l == 192 ? " (DS)" : l == 1440 ? " (2K)" : l == 2160 ? " (4K)" : "");
+            }() },
+            { "LOWER RES WHEN BUSY", cfg.autoDetail ? "ON" : "OFF" },
 #endif
 #if SSR_WORLD_ON_GPU && !defined(__SWITCH__)
             // ON: the widescreen world drawn by the graphics card (OpenGL), not the processor.
-            // (On the Switch always on: its fallback after a start that did not keep going is
-            // for that start only, see StartWideGpu's marker.)
-            add(M_WIDEGPU, "WORLD ON GPU", melonDS::WideGpuCurrent ? "ON" : cfg.wideGpu ? "ON (NOT AVAILABLE)" : "OFF");
+            { "WORLD ON GPU", melonDS::WideGpuCurrent ? "ON" : cfg.wideGpu ? "ON (NOT AVAILABLE)" : "OFF" },
 #endif
 #if SSR_MENU_GPU3D
             // ON: the 3D scene drawn by the graphics chip instead of the processor. (Not on the
             // Switch: its OpenGL driver hung the console from a second thread and, from the main
             // thread, cost 10-12 ms a frame for the DS's picture and up to 22 ms to read a 720-line
             // widescreen picture back, far more than drawing it in software.)
-            add(M_GPU3D, "3D ON GPU", UseGpu3D ? "ON" : cfg.gpu3d ? "ON (NOT AVAILABLE)" : "OFF");
+            { "3D ON GPU", UseGpu3D ? "ON" : cfg.gpu3d ? "ON (NOT AVAILABLE)" : "OFF" },
+#endif
+            { "FPS COUNTER", cfg.showFps ? "ON" : "OFF" },
+#ifndef __SWITCH__
+            // (Nothing to choose on the Switch: its labels are the DS's positions.)
+            { "BUTTONS", cfg.byLabel ? "BY LABEL" : "BY POSITION" },
 #endif
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
-            // ON: 360 lines while fast forwarding, for more frames a second (the menu's hint says so).
-            add(M_FFLOWRES, "FAST FORWARD LOW RES", onOff(cfg.ffLowRes));
+            { "STICK TOUCH CURSOR", cfg.padTouch ? "ON" : "OFF" },
+            { "KEYBOARD KEYS", "" },
+            { "CONTROLLER BUTTONS", "" },
 #endif
 #if SSR_MENU_EMULATION
             // Read when the game starts (SwitchPlatform::Start); a change waits for the next start.
             // FAST JIT: the JIT with fast memory.
-            add(M_EMULATION, "EMULATION", std::string(!cfg.jit ? "INTERPRETER" : cfg.fastMem ? "FAST JIT" : "JIT")
-                + (cfg.jit != UseJit || (cfg.jit && cfg.fastMem != UseFastMem) ? " (NEXT START)" : ""));
+            { "EMULATION", std::string(!cfg.jit ? "INTERPRETER" : cfg.fastMem ? "FAST JIT" : "JIT")
+                + (cfg.jit != UseJit || (cfg.jit && cfg.fastMem != UseFastMem) ? " (NEXT START)" : "") },
 #endif
-            add(M_BACK, "BACK", "");
-        }
-        else if (menuPage == PAGE_CHEATS)
-        {
-            if (cheats.items.empty()) add(M_NOTHING, "NONE FOUND FOR THIS GAME", "");
-            for (size_t i = 0; i < cheats.items.size(); i++)
-                add(M_CHEAT0 + (int)i, cheats.items[i].name.c_str(), cheats.items[i].on ? "ON" : "OFF");
-            add(M_BACK, "BACK", "");
-        }
-        else if (menuPage == PAGE_CONTROLS)
-        {
-            add(M_CONTROLS, "KEYS AND BUTTONS", "");
-            add(M_STARTBTN, "START BUTTON", cfg.startMenu ? "PAUSE MENU" : "DS START");
-#ifndef __SWITCH__
-            // (Nothing to choose on the Switch: its labels are the DS's positions.)
-            add(M_BUTTONS, "BUTTONS", cfg.byLabel ? "BY LABEL" : "BY POSITION");
-#endif
+            { "START BUTTON", cfg.startMenu ? "PAUSE MENU" : "DS START" },
+            { "FAST FORWARD", mp.LocksEmulator() ? "BLOQUE" : fastLock ? "ON" : "OFF" },
+            { "FAST FORWARD MUSIC", cfg.ffMusic ? "NORMAL SPEED" : "FAST" },
+            { "MUSIC VOLUME", cfg.musicOff || !cfg.musicVolume ? "OFF" : std::to_string(cfg.musicVolume) },
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
-            add(M_PADTOUCH, "STICK TOUCH CURSOR", onOff(cfg.padTouch)); // (the Switch and phones have touch screens)
+            // ON: 360 lines while fast forwarding, for more frames a second (the menu's hint says so).
+            { "FAST FORWARD LOW RES", cfg.ffLowRes ? "ON" : "OFF" },
 #endif
-            add(M_BACK, "BACK", "");
-        }
-    };
-    // To another page of the pause menu, on the row of item `select` (its first row: -1).
-    auto goPage = [&](int page, int select) {
-        menuPage = page;
-        buildMenu();
-        menu.selected = 0;
-        for (size_t i = 0; i < menuIds.size(); i++)
-            if (menuIds[i] == select) menu.selected = (int)i;
+            { "SAVE STATE", mp.LocksEmulator() ? "BLOQUE" : "" },
+            { "LOAD STATE", mp.LocksEmulator() ? "BLOQUE" : "" },
+            { "RESET GAME", mp.LocksEmulator() ? "BLOQUE" : "" },
+            { "QUIT", "" },
+        };
     };
     buildMenu();
 
@@ -4078,6 +4200,7 @@ int main(int argc, char** argv)
     bool prevComboMenu = false;
     bool ctrlStart = false, touchStart = false, prevCtrlStart = false; // see cfg.startMenu
     bool swallowMenuButtons = false; // keeps the buttons that closed the menu from reaching the game
+    bool raceHeld = false;           // PokeRace held the game last frame (an organiser's pause, an episode's end)
     const double frameTime = 1.0 / 59.8261;
     uint64_t perfFreq = opt.headless ? 1 : SDL_GetPerformanceFrequency();
     uint64_t nextTick = opt.headless ? 0 : SDL_GetPerformanceCounter();
@@ -4124,6 +4247,7 @@ int main(int argc, char** argv)
     {
         bool valid = false;
         bool merged = false, overlayUsed = false, wantShot = false;
+        bool flip = false;    // the game's picture upside down (PokeRace's malus), the overlay not
         uint32_t frameNo = 0; // (for the name of a screenshot)
         int outW = 0, outH = 0;
         SDL_Rect rects[2] {};
@@ -4217,12 +4341,20 @@ int main(int argc, char** argv)
     double emuMs = 0, perfEmu = 0;
     uint64_t perfDsFrames = 0; // DS frames emulated since the last timing line (several a frame when fast forwarding)
 
-    // The emulation of one frame (several when fast-forwarding; only the first one's sound
-    // is played).
+    // The emulation of one frame (several when fast-forwarding: only the first one's sound is
+    // played, or with the music copy as much of theirs as the time that passed, gameSound).
     // Fast forward runs several frames at once and shows the last: the others' 2D and widescreen
     // world are not drawn (rc_frame_hidden, rc_wide_render_skip), so it goes faster and shows
     // more frames. SSR_FF_FULL=1 draws them all, for comparing.
     static const bool ffFull = getenv("SSR_FF_FULL") != nullptr;
+    // The music at normal speed while the game runs faster (FAST FORWARD MUSIC), and for tests,
+    // SSR_AUDIO_RAW=FILE: the sound as played (48 kHz, 16-bit stereo, no header).
+    static Music::Mirror musicMirror;
+    static FILE* rawAudio = getenv("SSR_AUDIO_RAW") ? fopen(getenv("SSR_AUDIO_RAW"), "wb") : nullptr;
+    bool musicTimed = false; // this frame's sound is as long as the time that passed (see below)
+    // The game's own sound while it runs faster, every DS frame's one after the other, for the
+    // music copy's pace to take from (stereo samples, interleaved).
+    std::vector<int16_t> gameSound;
     auto runFrames = [&]() {
         const double t0 = perfNow();
         emuGot = 0;
@@ -4233,11 +4365,15 @@ int main(int argc, char** argv)
             rc_wide_render_skip = !ffFull && emuSpeed > 1 && i < emuSpeed - 2;
             rc_frame++;
             if (funcWatchOn) funcWatch.NextFrame();
+            if (raceWatchOn) raceWatch.NextFrame();
             nds->RunFrame();
+            mp.Frame(i == emuSpeed - 1);
+            musicMirror.Frame(*nds, cfg.ffMusic, emuSpeed > 1, cfg.musicOff ? 0 : cfg.musicVolume * 256 / 100);
             int avail = nds->SPU.GetOutputSize();
             if (avail > (int)audioBuf.size() / 2) avail = (int)audioBuf.size() / 2;
             int n = nds->SPU.ReadOutput(audioBuf.data(), avail);
             if (i == 0) emuGot = n;
+            if (emuSpeed > 1) gameSound.insert(gameSound.end(), audioBuf.begin(), audioBuf.begin() + (size_t)n * 2);
         }
         rc_frame_hidden = rc_wide_render_skip = false;
         emuMs = perfNow() - t0;
@@ -4266,6 +4402,20 @@ int main(int argc, char** argv)
         }
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
+        if (j.flip)
+        {
+            if (!flipTex || flipTexW != j.outW || flipTexH != j.outH)
+            {
+                if (flipTex) SDL_DestroyTexture(flipTex);
+                flipTex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, j.outW, j.outH);
+                flipTexW = j.outW;
+                flipTexH = j.outH;
+            }
+            if (flipTex && SDL_SetRenderTarget(renderer, flipTex) == 0)
+                SDL_RenderClear(renderer);
+            else
+                j.flip = false; // (a renderer without target textures: the picture stays the right way up)
+        }
         if (j.merged)
         {
             // The graphics card puts the pieces together (gpucompose.h). SSR_CPU_COMPOSE=1
@@ -4308,6 +4458,11 @@ int main(int argc, char** argv)
                 int i = n == 0 ? first : 1 - first;
                 if (j.rects[i].w > 0) SDL_RenderCopy(renderer, tex[i], nullptr, &j.rects[i]);
             }
+        }
+        if (j.flip)
+        {
+            SDL_SetRenderTarget(renderer, nullptr);
+            SDL_RenderCopyEx(renderer, flipTex, nullptr, nullptr, 180.0, nullptr, SDL_FLIP_NONE);
         }
         if (j.overlayUsed)
         {
@@ -4608,7 +4763,7 @@ int main(int argc, char** argv)
                 else if (item >= 0)
                 {
                     menu.selected = item;
-                    if (menu.items[item].value.empty()) nav.accept = true;
+                    if (menu.items[item].value.empty() || !menu.items[item].stepped) nav.accept = true;
                     else if (fx < menu.drawnX + menu.drawnW / 3) nav.left = true;
                     else nav.right = true;
                 }
@@ -4674,41 +4829,44 @@ int main(int argc, char** argv)
                     else if (ev.type == SDL_FINGERMOTION) touchPad.Move(ev.tfinger.fingerId, fx, fy);
                     else touchPad.Up(ev.tfinger.fingerId);
                 }
+                else if (ev.type == SDL_KEYDOWN && !ev.key.repeat && keyWait >= 0)
+                {
+                    // KEYBOARD KEYS: the key for the DS button waiting for one; Esc gives up.
+                    const SDL_Scancode s = ev.key.keysym.scancode;
+                    if (s == SDL_SCANCODE_ESCAPE) keyWait = -1;
+                    else if (padPage) {} // (CONTROLLER BUTTONS waits for a controller's button)
+                    else if (ReservedKey(s)) keyRefused = s;
+                    else
+                    {
+                        BindDsKey(cfg.dsKeys, keyWait, s);
+                        keyWait = -1;
+                    }
+                    buildMenu();
+                }
                 else if (ev.type == SDL_KEYDOWN && !ev.key.repeat)
                 {
                     SDL_Keycode k = ev.key.keysym.sym;
-                    const int sc = ev.key.keysym.scancode;
-                    // (The action CONTROLS gives this key, if any: those keys do that and nothing else.)
-                    const int act = cfg.controls.ActionOfKey(sc);
-                    if (menu.open && capturing >= 0)
-                    {
-                        // CONTROLS waiting for a key: ESC leaves it as it was.
-                        if (k != SDLK_ESCAPE && k != SDLK_AC_BACK && ctlKeyboard)
-                        {
-                            cfg.controls.SetKey(capturing, sc);
-                            cfg.Save(opt.config);
-                        }
-                        capturing = -1;
-                        buildMenu();
-                    }
-                    else if (k == SDLK_ESCAPE || k == SDLK_AC_BACK || act == Controls::MENU)
+                    if (k == SDLK_ESCAPE || k == SDLK_AC_BACK)
                     {
                         if (menu.open) nav.back = true;
                         else toggleMenu = true;
                     }
                     else if (menu.open)
                     {
-                        if (k == SDLK_UP || act == Controls::UP) nav.up = true;
-                        else if (k == SDLK_DOWN || act == Controls::DOWN) nav.down = true;
-                        else if (k == SDLK_LEFT || act == Controls::LEFT) nav.left = true;
-                        else if (k == SDLK_RIGHT || act == Controls::RIGHT) nav.right = true;
-                        else if (k == SDLK_RETURN || act == Controls::A) nav.accept = true;
-                        else if (act == Controls::B) nav.back = true;
+                        // The arrows, Enter, and the DS buttons' keys (KEYBOARD KEYS), so that A
+                        // and B are the same keys as in the game.
+                        const int ds = DsKeyOf(cfg.dsKeys, ev.key.keysym.scancode);
+                        if (k == SDLK_UP || ds == KEY_UP) nav.up = true;
+                        else if (k == SDLK_DOWN || ds == KEY_DOWN) nav.down = true;
+                        else if (k == SDLK_LEFT || ds == KEY_LEFT) nav.left = true;
+                        else if (k == SDLK_RIGHT || ds == KEY_RIGHT) nav.right = true;
+                        else if (k == SDLK_RETURN || ds == KEY_A) nav.accept = true;
+                        else if (ds == KEY_B) nav.back = true;
                     }
-                    else if (act == Controls::SWAP) focus.manualFlip = !focus.manualFlip;
-                    else if (act >= 0) {} // (a DS button, or fast forward: read as held, below)
                     else if (k == SDLK_TAB) layout = LayoutNext(layout);
+                    else if (k == SDLK_F1) focus.manualFlip = !focus.manualFlip;
                     else if (k == SDLK_F2) focus.mode = (focus.mode + 1) % 3;
+                    else if ((k == SDLK_F5 || k == SDLK_F8) && mp.LocksEmulator()) say(Multiplayer::LockedText);
                     else if (k == SDLK_F5) say(WriteSnapshot(*nds, quickState, frame) ? "STATE SAVED" : "SAVE STATE FAILED");
                     else if (k == SDLK_F8)
                     {
@@ -4766,6 +4924,11 @@ int main(int argc, char** argv)
             }
             mouseX = int(double(mouseX) * outW / windowW);
             mouseY = int(double(mouseY) * outH / windowH);
+            if (mp.Flipped()) // (the picture upside down: the mouse touches what it points at)
+            {
+                mouseX = outW - 1 - mouseX;
+                mouseY = outH - 1 - mouseY;
+            }
 #ifdef __SWITCH__
             if (switchFinger)
             {
@@ -4775,8 +4938,6 @@ int main(int argc, char** argv)
             }
 #endif
             ps = ReadPad(pads);
-            physPad = ps;
-            ps = RemapPad(ps, cfg.controls, cfg.byLabel); // (CONTROLS)
             ctrlStart = ps.btn[PAD_START]; // (a controller's, before the on-screen buttons join in)
             if (touchPadUsed)
             {
@@ -4809,17 +4970,17 @@ int main(int argc, char** argv)
             }
 
             const Uint8* kb = SDL_GetKeyboardState(nullptr);
-            if (!menu.open)
+            if (!menu.open && !mp.Holding())
             {
-                keys |= KeyboardKeys(cfg.controls);
-                // (The touch cursor's keys, unless CONTROLS gave one of them to something.)
-                auto keyFree = [&](int s) { return kb[s] && cfg.controls.ActionOfKey(s) < 0; };
-                if (keyFree(SDL_SCANCODE_J)) curDX -= 1;
-                if (keyFree(SDL_SCANCODE_L)) curDX += 1;
-                if (keyFree(SDL_SCANCODE_I)) curDY -= 1;
-                if (keyFree(SDL_SCANCODE_K)) curDY += 1;
-                if (keyFree(SDL_SCANCODE_SPACE)) curPress = true;
-                if (kb[cfg.controls.Key(Controls::FAST)]) kbFast = true;
+                keys |= KeyboardKeys(cfg.dsKeys);
+                // (The touch cursor's keys, unless KEYBOARD KEYS gave one to a DS button.)
+                auto cursorKey = [&](SDL_Scancode s) { return kb[s] && DsKeyOf(cfg.dsKeys, s) < 0; };
+                if (cursorKey(SDL_SCANCODE_J)) curDX -= 1;
+                if (cursorKey(SDL_SCANCODE_L)) curDX += 1;
+                if (cursorKey(SDL_SCANCODE_I)) curDY -= 1;
+                if (cursorKey(SDL_SCANCODE_K)) curDY += 1;
+                if (cursorKey(SDL_SCANCODE_SPACE)) curPress = true;
+                if (kb[SDL_SCANCODE_LSHIFT]) kbFast = true;
             }
         }
 
@@ -4970,43 +5131,6 @@ int main(int argc, char** argv)
             if (ev.rt != 0) ps.rt = ev.rt;
         }
 
-        // CONTROLS waiting for a controller's button: once every button is let go, the next one
-        // pressed. Nothing else happens meanwhile (and the button stays out of the menu).
-        if (menu.open && capturing >= 0)
-        {
-            bool anyDown = physPad.lt > 0.5f || physPad.rt > 0.5f;
-            for (bool b : physPad.btn) anyDown |= b;
-            if (!captureReleased) captureReleased = !anyDown;
-            else if (!ctlKeyboard)
-            {
-                const int in = NewPadInput(physPad, prevPhysPad);
-                if (in >= 0)
-                {
-                    cfg.controls.SetPad(capturing, in, cfg.byLabel);
-                    cfg.Save(opt.config);
-                    capturing = -1;
-                    navHoldOff = true;
-                    buildMenu();
-                }
-            }
-            if (capturing >= 0 && SDL_GetTicks() > captureUntil)
-            {
-                capturing = -1;
-                buildMenu();
-            }
-            toggleMenu = false;
-            nav = MenuInput();
-            ps = PadState();
-        }
-        prevPhysPad = physPad;
-        if (navHoldOff)
-        {
-            bool anyDown = false;
-            for (bool b : ps.btn) anyDown |= b;
-            if (anyDown) ps = PadState();
-            else navHoldOff = false;
-        }
-
         // Controller: the pause menu opens with Guide, or with Start and Select together.
         auto pressed = [&](int b) { return ps.btn[b] && !prevPad.btn[b]; };
         bool comboMenu = ps.btn[PAD_START] && ps.btn[PAD_BACK];
@@ -5028,16 +5152,17 @@ int main(int argc, char** argv)
             nav.down |= heldNow.down && !heldNav.down;
             nav.left |= heldNow.left && !heldNav.left;
             nav.right |= heldNow.right && !heldNav.right;
-            nav.accept |= pressed(cfg.byLabel ? PAD_A : PAD_B);
-            nav.back |= pressed(cfg.byLabel ? PAD_B : PAD_A);
+            // (A and B where CONTROLLER BUTTONS put them, as in the game.)
+            nav.accept |= pressed(PadPosition(cfg.padButtons[KEY_A], cfg.byLabel));
+            nav.back |= pressed(PadPosition(cfg.padButtons[KEY_B], cfg.byLabel));
         }
         heldNav = heldNow;
 
         if (toggleMenu)
         {
             menu.open = !menu.open;
-            menuPage = 0;
-            capturing = -1;
+            keysPage = padPage = false; // (the menu opens at its first page)
+            keyWait = -1;
             if (menu.open)
             {
                 menu.selected = 0;
@@ -5045,79 +5170,52 @@ int main(int argc, char** argv)
             }
             else swallowMenuButtons = true;
         }
-        else if (menu.open && menuPage == PAGE_KEYS)
+#if !defined(__SWITCH__) && !defined(__ANDROID__)
+        else if (menu.open && keysPage)
         {
-            // KEYS AND BUTTONS: B goes back to CONTROLS.
+            // KEYBOARD KEYS: a DS button's row waits for the next key pressed (the events above
+            // take it). B gives that up, as Esc does; otherwise it goes back to the first page.
+            // CONTROLLER BUTTONS: the row takes the next controller button pressed, B included
+            // (Esc gives up there).
+            int padHit = -1;
+            for (int b = 0; padPage && keyWait >= 0 && b < PAD_COUNT && padHit < 0; b++)
+                if (pressed(b)) padHit = b;
             int dir = 0;
-            const int hit = nav.back ? ctlRowBack : menu.Update(nav, dir);
-            if (hit == 0 && ctlHasKeyboard) ctlKeyboard = !ctlKeyboard;
-            else if (hit >= ctlRow0 && hit < ctlRowReset)
+            const int hit = keyWait >= 0 ? -1 : menu.Update(nav, dir);
+            if (padHit >= 0 && ReservedPadButton(padHit, cfg.padTouch)) padRefused = padHit;
+            else if (padHit >= 0)
             {
-                // (Left or right on an action, as a tap on it does: the same as choosing it.)
-                capturing = hit - ctlRow0;
-                captureUntil = SDL_GetTicks() + 5000;
-                captureReleased = false;
+                BindDsKey(cfg.padButtons, keyWait, PadPosition(padHit, cfg.byLabel));
+                keyWait = -1;
             }
-            else if (hit == ctlRowReset)
+            else if (nav.back && keyWait >= 0) keyWait = -1;
+            else if (nav.back || hit == KEY_COUNT + 1)
             {
-                cfg.controls.Reset();
-                cfg.Save(opt.config);
-                say("CONTROLS RESET");
+                menu.selected = padPage ? M_PADKEYS : M_KEYS;
+                keysPage = padPage = false;
             }
-            else if (hit == ctlRowBack) goPage(PAGE_CONTROLS, M_CONTROLS);
-            if (hit >= 0 && menuPage == PAGE_KEYS) buildMenu();
+            else if (hit == KEY_COUNT && padPage) cfg.padButtons = DefaultDsPadButtons;
+            else if (hit == KEY_COUNT) cfg.dsKeys = DefaultDsKeys;
+            else if (hit >= 0)
+            {
+                keyWait = keyRows[hit];
+                keyRefused = SDL_SCANCODE_UNKNOWN;
+                padRefused = -1;
+            }
+            buildMenu();
         }
+#endif
         else if (menu.open)
         {
-            // B: from a page back to the menu (on the page's own item), from the menu back to the game.
-            int backTo = -1;
-            if (nav.back && menuPage != PAGE_MAIN)
-            {
-                backTo = menuPage == PAGE_DISPLAY ? M_DISPLAY : menuPage == PAGE_GRAPHICS ? M_GRAPHICS
-                       : menuPage == PAGE_CHEATS ? M_CHEATS : M_CONTROLMENU;
-                nav = MenuInput();
-            }
-            else if (nav.back)
+            if (nav.back)
             {
                 menu.open = false;
                 swallowMenuButtons = true;
             }
             int dir = 0;
             int hit = menu.Update(nav, dir);
-            const int id = backTo >= 0 ? M_BACK : hit >= 0 && hit < (int)menuIds.size() ? menuIds[hit] : -1;
-            if (backTo >= 0) hit = 0;
-            // A cheat: on or off at once, for the game as it runs (cheats.h).
-            if (id >= M_CHEAT0)
+            switch (hit)
             {
-                cheats.Toggle((size_t)(id - M_CHEAT0));
-                cheats.Apply(nds->AREngine);
-                fprintf(stderr, "[cheats] %s %s\n", cheats.items[id - M_CHEAT0].key.c_str(), cheats.items[id - M_CHEAT0].on ? "on" : "off");
-            }
-            switch (id)
-            {
-            case M_CHEATS:
-                goPage(PAGE_CHEATS, -1);
-                hit = -1;
-                break;
-            case M_DISPLAY:
-                goPage(PAGE_DISPLAY, -1);
-                hit = -1;
-                break;
-            case M_GRAPHICS:
-                goPage(PAGE_GRAPHICS, -1);
-                hit = -1;
-                break;
-            case M_CONTROLMENU:
-                goPage(PAGE_CONTROLS, -1);
-                hit = -1;
-                break;
-            case M_BACK:
-                if (backTo < 0)
-                    backTo = menuPage == PAGE_DISPLAY ? M_DISPLAY : menuPage == PAGE_GRAPHICS ? M_GRAPHICS
-                           : menuPage == PAGE_CHEATS ? M_CHEATS : M_CONTROLMENU;
-                goPage(PAGE_MAIN, backTo);
-                hit = -1;
-                break;
             case M_RESUME:
                 menu.open = false;
                 swallowMenuButtons = true;
@@ -5206,6 +5304,12 @@ int main(int argc, char** argv)
             case M_PADTOUCH:
                 cfg.padTouch = !cfg.padTouch;
                 break;
+            case M_KEYS:
+            case M_PADKEYS:
+                keysPage = true;
+                padPage = hit == M_PADKEYS;
+                menu.selected = 0;
+                break;
 #endif
 #if SSR_MENU_EMULATION
             case M_EMULATION:
@@ -5217,19 +5321,19 @@ int main(int argc, char** argv)
                 say("APPLIES THE NEXT TIME THE GAME STARTS");
                 break;
 #endif
-            case M_CONTROLS:
-                capturing = -1;
-                // (The keyboard's keys shown first when no controller is connected.)
-                ctlKeyboard = ctlHasKeyboard && pads.Empty() && !touchPadUsed;
-                goPage(PAGE_KEYS, -1);
-                menu.selected = ctlRow0;
-                hit = -1; // (the page is built: not again below)
-                break;
             case M_STARTBTN:
                 cfg.startMenu = !cfg.startMenu;
                 break;
             case M_FAST:
-                fastLock = !fastLock;
+                if (mp.LocksEmulator()) say(Multiplayer::LockedText);
+                else fastLock = !fastLock;
+                break;
+            case M_FFMUSIC:
+                cfg.ffMusic = !cfg.ffMusic;
+                break;
+            case M_MUSICVOL: // (100, 75, 50, 25, off, 100...; off from the player's page comes back at its volume)
+                if (cfg.musicOff) cfg.musicOff = false;
+                else cfg.musicVolume = cfg.musicVolume > 0 ? std::max(0, cfg.musicVolume - 25) : 100;
                 break;
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
             case M_FFLOWRES:
@@ -5237,17 +5341,21 @@ int main(int argc, char** argv)
                 break;
 #endif
             case M_SAVESTATE:
+                if (mp.LocksEmulator()) { say(Multiplayer::LockedText); break; }
                 say(WriteSnapshot(*nds, quickState, frame) ? "STATE SAVED" : "SAVE STATE FAILED");
                 menu.open = false;
                 swallowMenuButtons = true;
                 break;
             case M_LOADSTATE:
+                if (mp.LocksEmulator()) { say(Multiplayer::LockedText); break; }
                 say(ReadSnapshot(*nds, quickState, nullptr) ? "STATE LOADED" : "NO STATE TO LOAD");
                 SetClock(*nds, false);
                 menu.open = false;
                 swallowMenuButtons = true;
                 break;
             case M_RESET:
+                // (Back to the last save would undo a malus, as loading a state would.)
+                if (mp.LocksEmulator()) { say(Multiplayer::LockedText); break; }
                 nds->Reset();
                 nds->SetupDirectBoot("game.nds");
                 nds->Start();
@@ -5278,19 +5386,25 @@ int main(int argc, char** argv)
         for (int i = 0; i < PAD_COUNT; i++) anyHeld |= ps.btn[i];
         if (swallowMenuButtons && !anyHeld) swallowMenuButtons = false;
 
-        bool paused = menu.open;
+        // PokeRace (frontend/multiplayer.h): the organiser's pause and an episode's end hold the
+        // game as the menu does; the buttons held when it lets go do not reach the game. (The
+        // timed effects' time first: it goes by only while the game is played.)
+        mp.Tick(menu.open);
+        if (!menu.open) mp.ApplyWhileFrozen();
+        const bool raceHold = mp.Holding();
+        if (raceHeld && !raceHold) swallowMenuButtons = true;
+        raceHeld = raceHold;
+        bool paused = menu.open || raceHold;
         int speed = 1;
         if (!paused && !swallowMenuButtons)
         {
             PadState toGame = ps;
             if (cfg.startMenu && ctrlStart) toGame.btn[PAD_START] = touchStart; // (START is the menu's)
-            keys |= PadKeys(toGame, cfg.byLabel);
+            keys |= PadKeys(toGame, cfg.byLabel, cfg.padButtons);
             // Only presses made while the command strip is up count; anything done in the bag or
             // party screens must not move it afterwards, and its next showing starts from the ROM.
             const bool stripUp = singleScreenFlag && (singleScreenFlag[1] == 1 || singleScreenFlag[1] == 2);
             if (!stripUp) { stripNav.clear(); stripPubSel = -1; }
-            // (SWAP SCREENS given a button of its own in CONTROLS works without the touch cursor.)
-            if (!cfg.padTouch && cfg.controls.pad[Controls::SWAP] >= 0 && pressed(PAD_RS)) focus.manualFlip = !focus.manualFlip;
             if (cfg.padTouch)
             {
                 if (pressed(PAD_RS)) focus.manualFlip = !focus.manualFlip;
@@ -5309,7 +5423,7 @@ int main(int argc, char** argv)
         // in about 33 ms by the last time's measure (ffFrameMs): where the emulation itself is
         // the limit (the Switch, 10 ms or more a frame) running 4 at once is no faster than 3, it
         // only shows fewer of them.
-        if (!paused && (fastLock || kbFast || ps.rt > 0.5f))
+        if (!paused && !mp.LocksEmulator() && (fastLock || kbFast || ps.rt > 0.5f))
             speed = ffFrameMs > 0 && !opt.headless ? std::clamp((int)(33.3 / ffFrameMs), 2, 4) : 4; // (tests: always 4)
         prevPad = ps;
 
@@ -5547,13 +5661,7 @@ int main(int argc, char** argv)
                 if (merged)
                 {
                     float bx = (mouseX - view.originX) / view.unit, by = (mouseY - view.originY) / view.unit;
-                    // (The Running Shoes button drawn beside SoulSilver's X menu: see shoesStep.)
-                    if (shoesRect[2] > 0 && bx >= shoesRect[0] && bx < shoesRect[0] + shoesRect[2] && by >= shoesRect[1] &&
-                        by < shoesRect[1] + shoesRect[3])
-                    {
-                        if (!wasMouseDown && shoesStep == 0) { shoesStep = 1; shoesStepAt = frame; }
-                    }
-                    else if (touchAt(bx, by, touchX, touchY)) touching = true;
+                    if (touchAt(bx, by, touchX, touchY)) touching = true;
                     // (Each press in game.log: where it was and what it touched, for reports of
                     // touches that did nothing.)
                     if (!wasMouseDown)
@@ -5682,72 +5790,6 @@ int main(int argc, char** argv)
             }
         }
 
-        // SoulSilver and HeartGold's Running Shoes button (see shoesPix): its picture kept while the
-        // game shows it, Y beside the X menu toggling it, and the steps that do it.
-        if (probeStartMenu >= 0 && !paused)
-        {
-            const u32* tb = nds->GPU.Framebuffer[nds->GPU.FrontBuffer][1].get();
-            auto nearC = [&](int x, int y, uint32_t c) {
-                const u32 p = tb[y * 256 + x];
-                return std::abs((int)((p >> 16) & 255) - (int)(c >> 16)) < 14 && std::abs((int)((p >> 8) & 255) - (int)((c >> 8) & 255)) < 14 &&
-                    std::abs((int)(p & 255) - (int)(c & 255)) < 14;
-            };
-            const bool menuOpenNow = probeActive(probeStartMenu);
-            if (getenv("SSR_SHOES_DEBUG") && frame % 50 == 0)
-                fprintf(stderr, "[shoes] frame %u: field %d menu %d px %06x %06x %06x scene %s\n", frame, fieldActive(), menuOpenNow,
-                    tb ? tb[100 * 256 + 183] & 0xFFFFFF : 0, tb ? tb[100 * 256 + 186] & 0xFFFFFF : 0, tb ? tb[93 * 256 + 230] & 0xFFFFFF : 0, scene.name);
-            // (Its dark outline, its orange rim and the orange top of its face: on or off.)
-            if (tb && fieldActive() && !menuOpenNow && nearC(186, 100, 0xBA6910) && nearC(186, 120, 0xBA6910) && nearC(230, 93, 0xEBAA59))
-            {
-                for (int y = 0; y < SHOES_H; y++)
-                    for (int x = 0; x < SHOES_W; x++) shoesPix[y * SHOES_W + x] = tb[(SHOES_Y + y) * 256 + SHOES_X + x] | 0xFF000000u;
-                if (!shoesSeen) fprintf(stderr, "[shoes] frame %u: the Running Shoes button seen\n", frame);
-                shoesSeen = true;
-                shoesOn = nearC(200, 120, 0xBA6910); // (off: the shoes grey on the orange)
-            }
-            static uint32_t prevShoesKeys = 0;
-            const uint32_t edge = keys & ~prevShoesKeys;
-            prevShoesKeys = keys;
-            if (shoesRect[2] > 0 && !strcmp(scene.name, "start-menu"))
-            {
-                if ((edge & (1u << KEY_Y)) && shoesStep == 0)
-                {
-                    shoesStep = 1;
-                    shoesStepAt = frame;
-                }
-                keys &= ~(1u << KEY_Y); // (the game's own Y, the registered item, does nothing in the menu)
-            }
-            // 1: B closes the menu; 2: once the overworld is back without it, wait a moment;
-            // 3: the button touched; 4: X opens the menu again. (Given up after 2 seconds.)
-            const uint32_t since = frame - shoesStepAt;
-            if (shoesStep == 1)
-            {
-                keys |= 1u << KEY_B;
-                if (since >= 3) { shoesStep = 2; shoesStepAt = frame; }
-            }
-            else if (shoesStep == 2)
-            {
-                if (!menuOpenNow && fieldActive() && since >= 8) { shoesStep = 3; shoesStepAt = frame; }
-                else if (since > 120) shoesStep = 0;
-            }
-            else if (shoesStep == 3)
-            {
-                touching = true;
-                touchX = SHOES_X + SHOES_W / 2;
-                touchY = SHOES_Y + SHOES_H / 2;
-                if (since >= 4) { shoesStep = 4; shoesStepAt = frame; }
-            }
-            else if (shoesStep == 4)
-            {
-                if (since >= 10) keys |= 1u << KEY_X;
-                if (since >= 13)
-                {
-                    shoesStep = 0;
-                    fprintf(stderr, "[shoes] frame %u: running shoes %s\n", frame, shoesOn ? "on" : "off");
-                }
-            }
-        }
-
         // Platinum's introduction: two of Professor Rowan's questions take only a touch, and the
         // game ignores the buttons there (PtFuncs::IntroTouch): his YES / NO ("Please touch a
         // button on the Touch Screen below"), where A touches YES and B touches NO, and "Touch the
@@ -5868,13 +5910,53 @@ int main(int argc, char** argv)
                     if (skipFrames % 30 == 0) fprintf(stderr, "[ss] frame %u: NO INFO NEEDED chosen on the new game's first menu\n", frame);
                 }
             }
+            // PokeRace's auto-save (multiplayer.h), with the emulation idle too: the race's
+            // snapshot, or a game started again going on from it.
+            switch (mp.AutoSaveStep(raceState))
+            {
+            case Multiplayer::AutoSave::Write:
+                if (raceStateWrite.valid()) break; // (the last one still being written)
+                mp.AutoSaving();
+                if (auto st = TakeSnapshot(*nds))
+                    raceStateWrite = std::async(std::launch::async, [st = std::move(st), path = raceState, frame] {
+                        return PutSnapshot(*st, path, frame);
+                    });
+                else
+                    mp.AutoSaved(raceState, false);
+                break;
+            case Multiplayer::AutoSave::Load:
+                if (ReadSnapshot(*nds, raceState, nullptr))
+                {
+                    SetClock(*nds, false);
+                    say("REPRISE DE LA SAUVEGARDE AUTO");
+                    fprintf(stderr, "[pokerace] the race's auto-save loaded\n");
+                }
+                break;
+            default:
+                break;
+            }
+            if (raceStateWrite.valid() && raceStateWrite.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+                mp.AutoSaved(raceState, raceStateWrite.get());
+            // (PokeRace's eternal night: the DS clock kept at night, then given back, any game.)
+            static bool night = false;
+            if (mp.Night()) KeepNight(*nds, night);
+            else if (const int64_t race = mp.RaceClock()) FollowRaceClock(*nds, race), night = false;
+            else if (night) SetClock(*nds, false), night = false;
+            // PokeRace's effects (frontend/mp_effects.h), with the emulation idle: the game's data,
+            // and a malus that turns the controls round or a bonus that speeds the game up.
+            mp.ApplyEffects();
+            keys = mp.FilterKeys(keys);
             nds->SetKeyMask(~keys & 0xFFF);
             if (touching) nds->TouchScreen((u16)touchX, (u16)touchY);
             else nds->ReleaseScreen();
 
-            emuSpeed = speed;
+            emuSpeed = std::max(speed, mp.SpeedFactor());
+            bool songPaused = false;
+            const char* song = musicMirror.Now(songPaused);
+            if (mp.SyncMusic(cfg.ffMusic, cfg.musicOff, cfg.musicVolume, song, songPaused, mp.on && WinMixer::MutedNow()))
+                cfg.Save(opt.config); // (the player's page)
             // (No in-between frames while fast forwarding: only one frame in several is shown.)
-            nds->GPU.GPU3D.InterpolationEnabled = cfg.fps60 && !opt.lockstep && speed == 1;
+            nds->GPU.GPU3D.InterpolationEnabled = cfg.fps60 && !opt.lockstep && emuSpeed == 1;
             if (ahead)
             {
                 // Room for this frame's picture: at most two waiting to be shown.
@@ -5942,6 +6024,30 @@ int main(int argc, char** argv)
             if (emuSpeed > 1) ffFrameMs = ffFrameMs > 0 ? ffFrameMs * 0.8 + 0.2 * emuMs / emuSpeed : emuMs / emuSpeed;
             // (Silent while the C-Gear's question is answered unseen.)
             if (cgearHidden && got > 0) std::fill(audioBuf.begin(), audioBuf.begin() + (size_t)got * 2, (int16_t)0);
+            // The music copied at normal speed (FAST FORWARD MUSIC), mixed in while the emulation
+            // waits. While the game runs faster the frames come at their own pace, so as much
+            // music as the time that passed, which keeps the sound queue near 100 ms.
+            musicTimed = emuSpeed > 1 && got > 0 && musicMirror.Playing() && !cgearHidden;
+            if (musicTimed)
+            {
+                const int queued = audio ? (int)SDL_GetQueuedAudioSize(audio) / 4 : 4800 - got;
+                const int n = std::clamp(4800 - queued, 0, (int)audioBuf.size() / 2);
+                // The game's own sound for that time, as it came (gameSound), silence only when
+                // there is not enough. The rest is dropped but for about a frame's worth, which
+                // the next time starts with: the sound jumps ahead once a frame instead of
+                // stopping, which made a steady sound such as rain crackle (the sound card takes
+                // 1024 samples at a time, so the time that passed is 0, 1024 or 2048 of them).
+                const int have = std::min(n, (int)gameSound.size() / 2);
+                std::copy(gameSound.begin(), gameSound.begin() + (size_t)have * 2, audioBuf.begin());
+                std::fill(audioBuf.begin() + (size_t)have * 2, audioBuf.begin() + (size_t)n * 2, (int16_t)0);
+                AudioPadded += (uint64_t)(n - have);
+                const size_t keep = std::min(gameSound.size() - (size_t)have * 2, (size_t)got * 2);
+                gameSound.erase(gameSound.begin(), gameSound.end() - (ptrdiff_t)keep);
+                got = n;
+            }
+            else gameSound.clear();
+            if (got > 0 && !cgearHidden) musicMirror.Render(audioBuf.data(), got);
+            if (rawAudio && got > 0) fwrite(audioBuf.data(), 4, (size_t)got, rawAudio);
         }
         else if (pendingJob.valid)
         {
@@ -6336,8 +6442,8 @@ int main(int argc, char** argv)
                 if (dt < 0.25) audioSlow += (std::min(dt / frameTime, 4.0) - audioSlow) * 0.03;
             }
             audioTick = t;
-            double slowdown = speed == 1 ? audioSlow : 1.0;
-            if (audioStretch.Stretching() && speed == 1) slowdown *= 1.0 + 0.5 * (4800 - queued) / 4800.0;
+            double slowdown = speed == 1 && !musicTimed ? audioSlow : 1.0;
+            if (audioStretch.Stretching() && speed == 1 && !musicTimed) slowdown *= 1.0 + 0.5 * (4800 - queued) / 4800.0;
             audioOut.clear();
             audioStretch.Process(audioBuf.data(), got, slowdown, audioOut);
             // Drop audio rather than let latency grow if the queue backs up.
@@ -6389,6 +6495,26 @@ int main(int argc, char** argv)
         bool overlayUsed = false;
         canvas.Resize(outW, outH);
         canvas.Clear();
+        // (First, so the touch cursor, the messages and the pause menu are drawn over the players.)
+        // (In the other layouts the others are drawn on the top screen, where it is shown.)
+        const MergedView topView { rects[0].w / 256.0f, (float)rects[0].x, (float)rects[0].y, 256 };
+        // (The world's depth, to hide the others behind the scenery: the widescreen world's, drawn by
+        // the graphics chip, which reads it while they are there. It spans the whole view, like its
+        // picture (MergedWideCovers); the others check it against the player's own sprite.)
+        Multiplayer::WorldDepth worldDepth;
+        if (merged && melonDS::Wide.FrontDepth)
+            worldDepth = { melonDS::Wide.FrontDepth, melonDS::Wide.FrontW, melonDS::Wide.FrontH, melonDS::Wide.FrontDepthW };
+        Multiplayer::Area screens{}; // (both screens' rectangles together, for what goes around them)
+        for (const SDL_Rect& r : rects)
+        {
+            if (r.w <= 0) continue;
+            const int x0 = screens.w ? std::min(screens.x, r.x) : r.x, y0 = screens.w ? std::min(screens.y, r.y) : r.y;
+            const int x1 = std::max(screens.x + screens.w, r.x + r.w), y1 = std::max(screens.y + screens.h, r.y + r.h);
+            screens = { x0, y0, x1 - x0, y1 - y0 };
+        }
+        if (mp.Draw(canvas, view, merged, paused, rects[0].w > 0 ? &topView : nullptr, worldDepth.d ? &worldDepth : nullptr, screens))
+            overlayUsed = true;
+        melonDS::WideGpuDepthWanted.store(mp.WantsDepth, std::memory_order_relaxed);
         const SDL_Rect cursorRect = merged
             ? SDL_Rect { (int)view.originX, (int)view.originY, (int)(256 * view.unit), (int)(192 * view.unit) }
             : rects[1];
@@ -6434,36 +6560,6 @@ int main(int argc, char** argv)
             }
         }
 #endif
-        // SoulSilver and HeartGold: the Running Shoes button beside the X menu (see shoesPix),
-        // left of the menu's panel at its foot, its button named under it.
-        shoesRect[2] = 0;
-        if (merged && shoesSeen && !paused && !strcmp(scene.name, "start-menu") && scene.items.size() >= 2)
-        {
-            const Element& panel = scene.items.back();
-            const float sc = panel.scale;
-            const float w = SHOES_W * sc, h = SHOES_H * sc;
-            const float x = panel.dx - w - 6, y = panel.dy + 192 * sc - h - 14;
-            shoesRect[0] = x; shoesRect[1] = y; shoesRect[2] = w; shoesRect[3] = h;
-            const int ox = (int)(view.originX + x * view.unit), oy = (int)(view.originY + y * view.unit);
-            const int ow = (int)(w * view.unit), oh = (int)(h * view.unit);
-            for (int py = 0; py < oh; py++)
-            {
-                const int sy = std::min(SHOES_H - 1, py * SHOES_H / std::max(1, oh));
-                for (int px = 0; px < ow; px++)
-                {
-                    const int sx = std::min(SHOES_W - 1, px * SHOES_W / std::max(1, ow));
-                    canvas.Fill(ox + px, oy + py, 1, 1, shoesPix[sy * SHOES_W + sx]);
-                }
-            }
-            const int tsc = std::max(1, outH / 360);
-            const std::string label = std::string(pads.Empty() ? Controls::KeyName(cfg.controls.Key(Controls::Y))
-                : Controls::InputName(cfg.controls.Pad(Controls::Y, cfg.byLabel), Controls::StyleOf(pads.controllers.empty() ? nullptr : pads.controllers[0])))
-                + ": RUN " + (shoesOn ? "ON" : "OFF");
-            const int tw = Canvas::TextWidth(label, tsc);
-            canvas.Fill(ox + (ow - tw) / 2 - 3 * tsc, oy + oh + 2 * tsc, tw + 6 * tsc, 11 * tsc, 0xC0000000);
-            canvas.Text(ox + (ow - tw) / 2, oy + oh + 4 * tsc, label, tsc, 0xFFFFFFFF);
-            overlayUsed = true;
-        }
         if (frame < toastUntil)
         {
             int sc = outH / 240 < 1 ? 1 : outH / 240;
@@ -6478,44 +6574,28 @@ int main(int argc, char** argv)
         }
         if (menu.open)
         {
-            // The buttons named as the controller in use has them (PlayStation's CROSS and CIRCLE,
-            // ...), and as CONTROLS has them; with no controller, the keyboard's keys.
-            const bool kbOnly = pads.Empty() && !(touchPadUsed && touchPad.visible);
-            auto btn = [&](int a) {
-                return kbOnly ? std::string(a == Controls::A ? "ENTER" : "ESC")
-                              : std::string(Controls::InputName(cfg.controls.Pad(a, cfg.byLabel),
-                                    Controls::StyleOf(pads.controllers.empty() ? nullptr : pads.controllers[0])));
-            };
+            // (A and B named by their buttons once CONTROLLER BUTTONS has moved them.)
+            const bool movedAB = cfg.padButtons[KEY_A] != PAD_A || cfg.padButtons[KEY_B] != PAD_B;
             std::string hint = touchPadUsed && touchPad.visible ? "TAP: CHOOSE   OUTSIDE: BACK"
-                               : btn(Controls::A) + ": SELECT   " + btn(Controls::B) + ": BACK";
-            const int selId = menu.selected >= 0 && menu.selected < (int)menuIds.size() ? menuIds[menu.selected] : -1;
-            static const char* pageTitle[] = { "", "KEYS AND BUTTONS", "DISPLAY", "GRAPHICS", "CONTROLS", "CHEATS" };
-            if (menuPage == PAGE_KEYS)
+                               : movedAB ? std::string(PadButtonNames[PadPosition(cfg.padButtons[KEY_A], cfg.byLabel)]) + ": SELECT   "
+                                               + PadButtonNames[PadPosition(cfg.padButtons[KEY_B], cfg.byLabel)] + ": BACK"
+                               : cfg.byLabel ? "A: SELECT   B: BACK" : "RIGHT: SELECT   BOTTOM: BACK";
+            if (keysPage)
             {
-                if (!(touchPadUsed && touchPad.visible)) hint = btn(Controls::A) + ": CHANGE   " + btn(Controls::B) + ": BACK";
-                if (capturing >= 0) hint = ctlKeyboard ? "ESC: LEAVE IT AS IT WAS" : "OR WAIT 5 SECONDS: AS IT WAS";
-                else if (menu.selected == 0 && ctlHasKeyboard) hint = "CHANGE: KEYBOARD OR CONTROLLER";
-                else if (menu.selected == ctlRow0 + Controls::SWAP) hint = "SWAPS WHICH SCREEN IS LARGE";
-#ifdef __SWITCH__
-                else if (menu.selected == ctlRow0 + Controls::MENU && cfg.controls.pad[Controls::MENU] < 0)
-                    hint = cfg.startMenu ? "+ OPENS IT (START BUTTON)" : "+ AND - OPEN IT";
-#endif
-                menu.Draw(canvas, pageTitle[PAGE_KEYS], hint);
+                if (keyWait >= 0) hint = padPage ? "ESC: CANCEL   GUIDE: CLOSE THE MENU" : "ESC: CANCEL";
             }
             else
             {
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
-            // (What FAST FORWARD LOW RES is for, while it is the one chosen.)
-            if (selId == M_FFLOWRES) hint = "ON: MORE FPS IN FAST FORWARD";
+                // (What FAST FORWARD LOW RES is for, while it is the one chosen.)
+                if (menu.selected == M_FFLOWRES) hint = "ON: MORE FPS IN FAST FORWARD";
 #endif
-            // (What START BUTTON does, while it is the one chosen.)
-            if (selId == M_STARTBTN) hint = cfg.startMenu ? "START OPENS THIS MENU" : "START IS THE DS START";
-            if (selId == M_CONTROLS) hint = "GIVE ANY BUTTON ANOTHER KEY OR BUTTON";
-            if (selId == M_CHEATS) hint = cheats.items.empty() ? "NONE FOUND: SEE THE README" : "ACTION REPLAY CODES";
-            if (selId == M_NOTHING) hint = "PUT " + gameCode + ".TXT OR USRCHEAT.DAT IN CHEATS";
-            if (selId >= M_CHEAT0 && !(touchPadUsed && touchPad.visible)) hint = btn(Controls::A) + ": ON / OFF   " + btn(Controls::B) + ": BACK";
-            menu.Draw(canvas, pageTitle[menuPage], hint);
+                if (menu.selected == M_FFMUSIC) hint = "NORMAL SPEED: THE MUSIC IGNORES FAST FORWARD";
+                if (menu.selected == M_MUSICVOL) hint = "THE MUSIC ONLY: SOUND EFFECTS AND CRIES STAY";
+                // (What START BUTTON does, while it is the one chosen.)
+                if (menu.selected == M_STARTBTN) hint = cfg.startMenu ? "START OPENS THIS MENU" : "START IS THE DS START";
             }
+            menu.Draw(canvas, !keysPage ? "" : padPage ? "CONTROLLER BUTTONS" : "KEYBOARD KEYS", hint);
             overlayUsed = true;
         }
 
@@ -6579,6 +6659,7 @@ int main(int argc, char** argv)
                     MergedCompose(scene, screenImages, opt.composeW, opt.composeH, shot, cfg.smooth, &wideImage);
                 }
                 else Compose(layout, opt.composeW, opt.composeH, top, bot, shot);
+                if (mp.Flipped()) std::reverse(shot.begin(), shot.begin() + (size_t)opt.composeW * opt.composeH); // (as shown)
                 BlendCanvas(canvas, shot);
                 WritePNG(opt.shotDir + name, shot.data(), opt.composeW, opt.composeH);
             }
@@ -6609,6 +6690,7 @@ int main(int argc, char** argv)
             DrawJob& job = ahead ? aheadJobs[(aheadHead + aheadCount) % 3] : pipelined ? pendingJob : nowJob;
             job.merged = merged;
             job.overlayUsed = overlayUsed;
+            job.flip = mp.Flipped();
             job.wantShot = wantShot && opt.windowShots;
             job.frameNo = frame;
             job.outW = outW;
@@ -6702,8 +6784,8 @@ int main(int argc, char** argv)
         fprintf(stderr, "[60fps] %u in-between frames drawn in %u frames\n", nds->GPU.GPU3D.InterpolatedFrames, frame);
     if (opt.countChanges) fprintf(stderr, "[changes] top screen changed on %u of %u frames\n", TopChanges, frame);
     if (opt.audioStats && AudioSamples)
-        fprintf(stderr, "[audio] %llu samples, peak %d, rms %.1f\n", (unsigned long long)AudioSamples, AudioPeak,
-            sqrt(AudioSumSq / AudioSamples));
+        fprintf(stderr, "[audio] %llu samples, peak %d, rms %.1f, game's sound padded with %.0f ms of silence\n",
+            (unsigned long long)AudioSamples, AudioPeak, sqrt(AudioSumSq / AudioSamples), AudioPadded / 48.0);
     if (nds->ARM9.RecompEnable) rc_print_stats();
 #ifdef __SWITCH__
     // Closing the sound has now and then never returned on the Switch (the game hung at

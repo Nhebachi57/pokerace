@@ -1,477 +1,167 @@
-# Pokémon DS Widescreen
+# PokéRace
 
-**Your favourite DS Pokémon games on a PC (Windows and Linux), a Mac, a Steam
-Deck or other handheld PC, an Android phone or a modded Nintendo Switch: one screen,
-widescreen, 60 fps, up to 4K on a PC and 720p on the Switch.** No more squinting at two tiny stacked DS screens.
+**Une course Pokémon en ligne entre amis**, sur les jeux DS (Platine, HeartGold / SoulSilver,
+Noir / Blanc, Noir 2 / Blanc 2) en grand écran sur PC : jusqu'à 4 joueurs par salle, une roue
+d'événements, des épisodes chronométrés, des missions, des duels au Club Wi-Fi, et en option le
+Nuzlocke et le Soul-Link. Une page web pour les joueurs, une autre pour l'organisateur.
 
-![Pokémon DS Widescreen: Black 2, White 2, Black, White, SoulSilver, HeartGold and Platinum in widescreen at 60 fps, on a Nintendo Switch, a PC, a Steam Deck, an Android phone and a Mac](docs/screenshots/trailer-2.gif)
+Aucune ROM n'est fournie : chacun joue avec la sienne.
 
-## Downloads
+## Tu es joueur
 
-| Where you play | Download | Install |
+L'organisateur de la course t'envoie un zip. Décompresse-le, mets **ta ROM** du jeu de la course
+dans le dossier `roms/` (en anglais ; Platine, HeartGold et SoulSilver en version US), écris ton
+nom à la ligne `name=` de `pokerace.cfg`, puis lance `Pokemon DS Launcher.exe` (Windows). Le reste
+est dans `LISEZ-MOI-POKERACE.txt`, dans le zip.
+
+## Tu organises la course
+
+La suite de ce guide est pour l'**organisateur** : celui qui fait tourner le serveur de la course
+(le « relais ») sur son PC et prépare le jeu de ses amis.
+
+Le relais est en Python, sans rien à installer en plus. Il gère des salles de 4 joueurs, avec un
+mot de passe, les pages Joueur et Organisation dans le navigateur, la roue, les épisodes, le
+Nuzlocke et le Soul-Link.
+
+### Ce qu'il te faut
+
+- **Un PC allumé pendant la course** (Windows ou Linux), avec [Python 3.10 ou plus](https://www.python.org/downloads/).
+- **Le jeu pour Windows** (étape 1), un zip à télécharger, pour toi et tes amis.
+- **De quoi te joindre depuis Internet** (étape 3). Le plus simple est [Tailscale](https://tailscale.com/download) : gratuit, rien à ouvrir sur ta box.
+- Pour chaque joueur : un PC Windows et **sa propre ROM** du jeu de la course. Aucune ROM n'est
+  fournie, ni ici ni dans le zip des amis.
+
+Jeux de la course : Platine (`CPU`), HeartGold / SoulSilver (`IPK`), Noir / Blanc (`IRB`), Noir 2 /
+Blanc 2 (`IRE`). Les deux versions d'une paire jouent ensemble.
+
+**Les ROM doivent être anglaises :** Noir, Blanc, Noir 2 et Blanc 2 en anglais ; Platine, HeartGold
+et SoulSilver en version US. Une ROM française, japonaise ou européenne de Platine / HGSS
+n'apparaît pas dans la liste des jeux.
+
+### 1. Le jeu pour Windows
+
+Télécharge `pokemon-ds-wide-pc-windows-x86_64.zip` dans les
+[Releases du dépôt](https://github.com/Nhebachi57/pokerace/releases/latest) et décompresse-le
+dans le dossier `build-pc-dist/windows/` du dépôt (crée-le) : le jeu doit se trouver dans
+`build-pc-dist/windows/pokemon-ds-wide/`, où l'étape 4 le prend pour le zip de tes amis. Il ne
+contient que le programme, aucune ROM.
+
+#### Ou le compiler toi-même
+
+Seulement si tu changes le code. Sous Windows, dans WSL2 (Ubuntu 24.04), depuis le dossier du dépôt :
+
+```
+sudo apt install git cmake ninja-build python3 curl g++-mingw-w64-x86-64-posix
+tools/pc/build_all.sh windows ta-rom-soulsilver-us.nds
+```
+
+La ROM de SoulSilver US (code `IPGE`) sert seulement à fabriquer les tables du programme : rien du
+jeu n'entre dans ce qui est produit. Le jeu prêt à lancer arrive dans
+`build-pc-dist/windows/pokemon-ds-wide/`, et le zip dans `build-pc-dist/`.
+
+> **Attention :** chaque compilation **vide** `build-pc-dist/windows/pokemon-ds-wide/`, ROM et
+> sauvegardes comprises. Si tu y joues toi-même, garde tes ROM et tes sauvegardes ailleurs et
+> recopie-les après.
+
+### 2. Lancer le relais
+
+Depuis le dossier du dépôt :
+
+```
+python pokerace/host.py --host tailscale
+```
+
+Au premier lancement, il crée `pokerace/hote.cfg` avec :
+
+- le **mot de passe des joueurs** ;
+- la **clé d'organisation**, qui ouvre la page Organisation depuis un autre appareil que ce PC.
+
+Ce fichier reste sur ton PC : git l'ignore, ne l'envoie à personne. Pour choisir ton propre mot de
+passe, change la ligne `POKERACE_PASSWORD=` avant de faire le zip des amis.
+
+Options utiles :
+
+- `--host tailscale` : écoute seulement ce PC et Tailscale (conseillé). Sans cette option, il
+  écoute partout : à choisir pour une box avec port ouvert ou pour un serveur loué.
+- `--roms <dossier>` : tes ROM, pour la carte de la région et les icônes des Pokémon sur les
+  pages (et, en Platine, des cases événement placées là où les joueurs peuvent aller).
+- `--minutes 30` : la durée d'un épisode (20 par défaut).
+- `--port` (4747, les jeux) et `--web-port` (8080, les pages).
+
+La fenêtre affiche l'adresse à donner à tes amis. Ctrl+C arrête le relais. Les salles sont gardées
+dans `pokerace/rooms.json` et reprennent au lancement suivant.
+
+### 3. Te rendre joignable
+
+| Façon | Ce qu'il faut faire | Pour qui |
 |---|---|---|
-| **Windows** PC, and Windows handhelds (ROG Ally, Legion Go, MSI Claw) | [pokemon-ds-wide-pc-windows-x86_64.zip](../../releases/download/pc-v1/pokemon-ds-wide-pc-windows-x86_64.zip) | [PC](#on-a-pc-mac-steam-deck-or-handheld-windows-macos-and-linux) |
-| **Mac** with Apple silicon (M1 and newer) | [pokemon-ds-wide-pc-macos-arm64.zip](../../releases/download/pc-v1/pokemon-ds-wide-pc-macos-arm64.zip) | [Mac](#on-a-pc-mac-steam-deck-or-handheld-windows-macos-and-linux) |
-| **Mac** with an Intel processor | [pokemon-ds-wide-pc-macos-x86_64.zip](../../releases/download/pc-v1/pokemon-ds-wide-pc-macos-x86_64.zip) | [Mac](#on-a-pc-mac-steam-deck-or-handheld-windows-macos-and-linux) |
-| **Linux** and the **Steam Deck** | [pokemon-ds-wide-pc-linux-x86_64.tar.gz](../../releases/download/pc-v1/pokemon-ds-wide-pc-linux-x86_64.tar.gz), or as an [AppImage](../../releases/download/pc-v1/pokemon-ds-wide-pc-linux-x86_64.AppImage) (Gear Lever) | [PC](#on-a-pc-mac-steam-deck-or-handheld-windows-macos-and-linux) |
-| **Android** phone (64-bit, Android 7 or newer) | [pokemon-ds-wide-android.apk](../../releases/download/android-v1/pokemon-ds-wide-android.apk) | [Android](#on-android) |
-| **Nintendo Switch** (homebrew) | [pokemon-ds-wide-all-switch.zip](../../releases/download/all-games-v2/pokemon-ds-wide-all-switch.zip) | [Switch](#on-the-nintendo-switch) |
+| **Tailscale** (conseillé) | Installe Tailscale et connecte-toi. Dans la [console](https://login.tailscale.com/admin/machines), menu « … » de ton PC, **Share…** : envoie le lien à tes amis, qui installent Tailscale et l'acceptent. | Rien à ouvrir, trafic chiffré, seul ce PC est partagé |
+| Ta box | Redirige le port TCP 4747 (et 8080 pour les pages) vers ton PC, et lance sans `--host tailscale`. Les amis utilisent ton IP publique. | Gratuit, mais le trafic n'est pas chiffré |
+| Un serveur loué (VPS) | Copie le dépôt et lance `python3 pokerace/host.py` dessus. | Toujours allumé, rien chez toi |
 
-**All seven games in every download:** Pokémon Black 2, White 2, Black, White, SoulSilver,
-HeartGold and Platinum. Pokémon Omega Ruby is in the works, as its own project. What's new
-in each: [Releases](../../releases).
+Sous Windows, accepte quand le pare-feu demande si Python peut recevoir des connexions, sur les
+réseaux privés **et** publics : Windows range souvent Tailscale dans les réseaux publics.
 
-One program per platform: start it and pick the game from the list. The
-downloads are free of the games themselves: you bring your own ROMs, and the
-program reads what it needs from them when the game starts.
+Pour vérifier : sur ton téléphone, Wi-Fi coupé et Tailscale connecté, ouvre
+`http://<ton adresse Tailscale>:8080/`. Si la page de la course s'affiche, tes amis pourront entrer.
 
-## Use your own save
+### 4. Le zip de tes amis
 
-Carry on from your own save: from another emulator, a flash cart or your real
-cartridge. Copy it in under the game's name, in this folder:
+```
+python pokerace/host.py amis --game IRE
+```
 
-| Where you play | Folder |
+Mets à `--game` le jeu de la course (`CPU`, `IPK`, `IRB`, `IRE`, ou `ALL` pour les guides de tous
+les jeux). Ça écrit dans `build-pc-dist/` :
+
+- `pokerace-amis-windows.zip` contient le jeu sans ROM, un `pokerace.cfg` déjà rempli (ton adresse,
+  la salle, le mot de passe ; chacun n'y change que `name=`) et des guides en français ;
+- `pokerace-maj-windows.zip` contient la même chose sans `pokerace.cfg` : c'est la mise à jour, à
+  décompresser par-dessus le dossier d'un ami.
+
+Autres options :
+
+- `--room NOM` pour une autre salle (`RACE1` par défaut) ;
+- `--server adresse:4747` si tu n'utilises pas Tailscale (ton IP publique, ou le nom de ton serveur) ;
+- `--invite <lien>` pour ajouter ton lien de partage Tailscale dans les guides.
+
+**Envoie le zip en privé** : il contient le mot de passe, et le lien Tailscale si tu l'as ajouté.
+Chaque ami le décompresse, met sa ROM dans `roms/`, écrit son nom dans `pokerace.cfg` et lance
+`Pokemon DS Launcher.exe`.
+
+### 5. Pendant la course
+
+- **Toi :** `http://localhost:8080/admin` sur le PC du relais. D'un autre appareil, la page
+  demande la clé d'organisation de `pokerace/hote.cfg`.
+- **Tes amis :** `http://<ton adresse>:8080/`, leur page Joueur, avec le mot de passe de la course.
+- En bas à gauche du jeu, « POKERACE RACE1 2 PLAYERS » dit que le jeu est bien connecté.
+
+### 6. Mettre à jour
+
+1. Récupère la dernière version du dépôt : `git pull`.
+2. Télécharge le nouveau zip des Releases et décompresse-le au même endroit, par-dessus (ou
+   recompile, étape 1).
+3. Relance `python pokerace/host.py amis --game ...` et envoie `pokerace-maj-windows.zip` à tes
+   amis. Le jeu d'un ami pas à jour affiche « JEU ANCIEN : DEMANDE LA MISE A JOUR ».
+4. Redémarre le relais.
+
+### Problèmes fréquents
+
+| Ce que tu vois | Quoi faire |
 |---|---|
-| PC (Windows, Linux, Steam Deck) | the `saves` folder beside the program |
-| Linux AppImage | `~/.local/share/pokemon-ds-wide/saves` |
-| Mac | `~/Library/Application Support/Pokemon DS Widescreen/saves` |
-| Android | the `saves` folder inside the folder you chose for your ROMs |
-| Nintendo Switch | `/switch/pokemon-ds-wide/` on the SD card |
-
-| Game | Save name |
-|---|---|
-| Black 2 / White 2 | `black2.sav` / `white2.sav` |
-| Black / White | `black.sav` / `white.sav` |
-| SoulSilver / HeartGold | `soulsilver.sav` / `heartgold.sav` |
-| Platinum | `platinum.sav` |
-
-- **Which files work:** a plain `.sav`, as melonDS, DeSmuME (Export Backup
-  Memory), flash carts (TWiLight Menu++, R4 and the like) and cartridge dump
-  tools (Checkpoint, JKSM, GodMode9) make it. A DraStic or DeSmuME `.dsv`, or an
-  Action Replay save (`.duc`), first goes through
-  [`tools/bw2/convert_save.py`](tools/bw2/convert_save.py).
-- **Check it worked:** the game list shows SAVE FOUND under the game (NEW GAME: not found).
-- **Back up first:** a save copied in replaces the one there under that name.
-
-## Settings
-
-The same on every platform: on the game list's settings page (**H**, or **Y** / **△** on a
-controller, or SETTINGS at the top), or in the pause menu while you play (**Esc**, or
-**START** / **Options** / **+**). Each option is explained on the settings page.
-
-| Group | Settings |
-|---|---|
-| DISPLAY | SCREEN LAYOUT (MERGED: the one widescreen picture), LARGE SCREEN, BORDERLESS FULLSCREEN, SMOOTH SCALING, BATTLE BUTTONS, FPS COUNTER |
-| GRAPHICS | 60 FPS, WIDESCREEN WORLD, WIDE MAP LOADING, 3D RESOLUTION (WORLD DETAIL on the Switch), LOWER RES WHEN BUSY, WORLD ON GPU, FAST FORWARD LOW RES |
-| CONTROLS | **KEYS AND BUTTONS** (give any DS button, the pause menu, fast forward or swapping the screens another key or controller button), START BUTTON, BUTTONS, STICK TOUCH CURSOR |
-| SHORTCUTS | DESKTOP SHORTCUTS (PC), HOME MENU ICONS (Switch): a shortcut for each game |
-
-The pause menu also has RESUME, SAVE STATE, LOAD STATE, FAST FORWARD, CHEATS
-([below](#cheats)), RESET GAME and QUIT (back to the game list). Not every platform has
-every setting: a phone and the Switch are always full screen, for one.
-
-## Cheats
-
-Action Replay codes, turned on and off as you play: **CHEATS** in the pause menu. They go
-in a `cheats` folder:
-
-| Where you play | Folder |
-|---|---|
-| PC (Windows, Linux, Steam Deck) | `cheats` beside the program (next to `saves`) |
-| Linux AppImage | `~/.local/share/pokemon-ds-wide/cheats` |
-| Mac | `~/Library/Application Support/Pokemon DS Widescreen/cheats` |
-| Android | `cheats` inside the folder you chose for your ROMs |
-| Nintendo Switch | `/switch/pokemon-ds-wide/cheats/` on the SD card |
-
-- **A cheat database:** `usrcheat.dat` (the R4 / DeSmuME one) holds codes for every game;
-  CHEATS lists this game's.
-- **Codes of your own:** a text file named after the game's code: `IREO.txt` (Black 2),
-  `IRDO.txt` (White 2), `IRBO.txt` (Black), `IRAO.txt` (White), `IPKE.txt` (HeartGold),
-  `IPGE.txt` (SoulSilver), `CPUE.txt` (Platinum). The cheat's name on a line, its code
-  under it; as many cheats as you like, one after another:
-
-  ```
-  60 FPS battles
-  92247612 00002801
-  A2000E28 00000000
-  12000E28 00000000
-  D2000000 00000000
-  ```
-  melonDS's own cheat files (`IPKE.mch` and so on) work too.
-
-The codes must be for your version of the game (US or Europe). A cheat changes the game's
-memory while it runs: **save first**, and turn it off if the game misbehaves.
-
-## What is it?
-
-A program for your PC or your Switch (as homebrew) that runs the game on the
-melonDS emulator core (built in: there is nothing else to install), plus a
-layer that knows what the game is doing (which screen, which menu, which
-battle) and rearranges it into one proper widescreen picture. It is **not a
-native port** (those are the dream, see [What's next](#whats-next)); it's the
-DS game, presented the way it should look on a modern screen.
-
-## Why not just play it in melonDS?
-
-| | melonDS | this |
-|---|---|---|
-| Screens | two 256×192 DS screens, stacked or side by side | one 16:9 picture, the touch screen's buttons tucked beside the action |
-| 3D world | 4:3 at DS resolution | 16:9, skies and scenery carried to the edges: up to 4K on a PC (your graphics card), 720p on the Switch (its graphics chip) |
-| Frame rate | the game's own 30 fps 3D | 60 fps, with in-between frames |
-
----
-
-## On a PC, Mac, Steam Deck or handheld (Windows, macOS and Linux)
-
-![The PC game list: Black, White, Black 2, White 2, HeartGold, SoulSilver and Platinum in a grid on black, White 2 chosen in red with its save found](docs/screenshots/pc-game-list.png)
-
-1. **Download** [`pokemon-ds-wide-pc-windows-x86_64.zip`](../../releases/tag/pc-v1)
-   (Windows) or [`pokemon-ds-wide-pc-linux-x86_64.tar.gz`](../../releases/tag/pc-v1) (Linux).
-   On Linux there is also an **AppImage**, the program as one file: add it to Gear Lever (or
-   another AppImage manager) and it updates itself. Its ROMs, saves and settings go in
-   `~/.local/share/pokemon-ds-wide` (**O** in the game list opens its `roms` folder).
-2. **Unpack it** anywhere (not inside Program Files) and put your ROMs in its
-   `roms` folder (any names).
-3. **Start** `Pokemon DS Launcher.exe` (Linux: `pokemon-ds-wide`) and pick a game.
-   Windows may warn about an unknown publisher the first time: choose
-   "More info", then "Run anyway".
-
-It starts in borderless fullscreen at 1080p with 60 fps; **F11** switches to a
-window. In the game list, arrow keys or a controller choose, **Enter** or **A**
-plays, **H** (or a controller's **Y**) opens the settings and **O** opens the
-`roms` folder. While playing, **Esc** (or a controller's **Start** or Guide button)
-opens the pause menu; **QUIT** there goes back to the list.
-
-**Controls:** any controller (Xbox, PlayStation, Switch Pro and others) plays
-as a DS; hold its right trigger to fast forward. On the keyboard: arrow keys,
-X/Z for A/B, S/A for X/Y, Q/W for L/R, Enter for START, Backspace for SELECT,
-the mouse for the touch screen and Left Shift to fast forward. The `README.txt`
-inside has the full list. **CONTROLS > KEYS AND BUTTONS** in the pause menu (or on the game list's
-settings page) changes any of them, on the keyboard and on a controller (the game list follows the ones you change).
-
-**Saves** go in the `saves` folder, one per game (`black2.sav`, `soulsilver.sav`,
-`platinum.sav`, ...). To carry on from another emulator, put its `.sav` there
-under that name. **Pictures**: the list shows each game's box art; for your own,
-put a JPEG or PNG in an `icons` folder beside the program, named after the game's
-code (`IREO.jpg` for Black 2, see the `README.txt`).
-
-![The settings page: each option with its value and what it does, 3D RESOLUTION chosen at 1080P](docs/screenshots/pc-settings-page.png)
-
-**Settings** (all of them: [Settings](#settings)). The ones that matter most on a PC:
-
-| Setting | Starts at | What it does |
-|---|---|---|
-| 3D RESOLUTION | 1080P | how sharp the 3D world is: 720P, 1080P, 1440P (2K) or 2160P (4K) |
-| LOWER RES WHEN BUSY | OFF | ON: a lower resolution for a moment instead of slowing down |
-| FAST FORWARD LOW RES | OFF | ON: 360P while fast forwarding, for more FPS on a slower PC |
-| WORLD ON GPU | ON | the world drawn by your graphics card; turn it off if it looks wrong |
-| BORDERLESS FULLSCREEN | ON | fills your screen; F11 does the same |
-| SCREEN LAYOUT | MERGED | the one widescreen picture, or the two DS screens laid out as on other emulators |
-
-**Desktop shortcuts:** DESKTOP SHORTCUTS on the settings page puts a shortcut for each
-game on your desktop (on Linux also in your apps menu, and so in the Steam Deck's "Add a
-Non-Steam Game" list), with its box art; each starts its game straight away.
-
-**What it needs:** Windows 10 or 11 (64-bit), or 64-bit Linux from late 2023 on
-(Ubuntu 24.04, Fedora 39, SteamOS 3.5 or newer); nothing else to install. For WORLD
-ON GPU, a graphics card with OpenGL 4.3, which nearly any from 2012 on has with
-up-to-date drivers; without it, the processor draws the world (that wants a
-much faster processor).
-
-**Steam Deck:** in Desktop Mode, unpack the Linux download and put your ROMs in
-its `roms` folder; in Steam, **Games > Add a Non-Steam Game to My Library**,
-browse to `pokemon-ds-wide` (file type: All Files); then start it from your
-library in Gaming Mode with a gamepad controller layout. Set 3D RESOLUTION to
-720P for the Deck's 1280x800 screen.
-
-**Mac** (macOS 11 or newer):
-
-1. **Download the one for your Mac.** Apple menu > About This Mac: if it says **Chip: Apple M1**
-   (or M2, M3, M4, ...), take `pokemon-ds-wide-pc-macos-arm64.zip`; if it says **Processor:
-   Intel**, take `pokemon-ds-wide-pc-macos-x86_64.zip`.
-2. **Unzip it** (double-click it in Downloads; Safari may have done it already) and **drag
-   Pokemon DS Widescreen into Applications**.
-3. **Open it once.** macOS says it can't check the app (it isn't notarised by Apple): click
-   **Done**. Then go to **System Settings > Privacy & Security**, scroll down to the line about
-   Pokemon DS Widescreen and click **Open Anyway**, then **Open**. You only do this once.
-   *Or*, in Terminal: `xattr -dr com.apple.quarantine "/Applications/Pokemon DS Widescreen.app"`,
-   then open it as any app.
-4. **Add your ROMs:** press **O** in the game list. The Finder opens its `roms` folder
-   (`~/Library/Application Support/Pokemon DS Widescreen/roms`): put your ROMs in it and they
-   appear in the list. Your own saves go in the `saves` folder next to it.
-
-The keys and a controller work as on a PC; **Ctrl+Cmd+F** (or F11) switches between fullscreen
-and a window. A Mac's OpenGL stops short of what WORLD ON GPU needs, so the processor draws the
-widescreen world, at 720P to start: a MacBook Air M1 holds 60 FPS at 1080P.
-
-**How fast a PC?** Not measured on a range of PCs yet, so these are estimates.
-The Switch runs all seven games at 60 fps, and one core of any PC from the last
-eight years or so is several times as fast as one of the Switch's. What grows
-with your screen is the 3D resolution, drawn by the graphics card:
-
-- *Minimum:* a 4-core processor (Intel Core i5 6th generation or Ryzen 1000 on),
-  graphics built into the processor (Intel HD 520 or Radeon Vega 8 class) at
-  720p to 1080p, 4 GB of memory.
-- *Recommended:* a recent 6-core processor and a graphics card such as a GTX
-  1060 or RX 580 for 1440p; 4K wants an RTX 2070 or better.
-
-Tell us how yours runs, with its `game.log`.
-
----
-
-## On the Nintendo Switch
-
-![The Switch game list: Black, White, Black 2, White 2, HeartGold, SoulSilver and Platinum in a grid on black, Black 2 chosen in red with its save found](docs/screenshots/all-games-launcher.png)
-
-**All seven games in one program** (`pokemon-ds-wide-all-switch.zip`):
-
-1. Unzip it to the root of the SD card. It makes `/switch/pokemon-ds-wide/`
-   with an empty `roms` folder inside.
-2. Copy your ROMs into `/switch/pokemon-ds-wide/roms/` (any names).
-3. Hold R while starting any game, pick **Pokemon DS Widescreen**, then the
-   game (started from the album there is not enough memory).
-
-In the list the D-pad or a stick moves between games, **A** plays, **Y** opens
-the settings (the pause menu's options, each explained) and **+** goes back to
-the Homebrew Menu. It opens on the game you played last. While playing, **+**
-opens the pause menu (START BUTTON in the settings can make + the DS's START
-again, with + and − together for the menu); **QUIT** there saves and comes back to
-the list (also when started from its HOME Menu icon). With only one game found
-there is no list: it starts straight away. **Touch screen:** tap it in handheld
-mode; docked, the right stick moves a cursor and **ZL** touches. Pressing the
-right stick in shows the other screen.
-
-**Coming from the older one-game downloads?** Their folders keep working: the
-list also shows the games in them (`/switch/pokemon-black2-wide/` and so on) and
-plays each with the save already there. Those downloads are no longer updated,
-so the all-in-one is the one to use.
-
-**Saves:** each game keeps its save under its own name (`black2.sav`,
-`white2.sav`, `black.sav`, `white.sav`, `soulsilver.sav`, `heartgold.sav`,
-`platinum.sav`): in `/switch/pokemon-ds-wide/` for a ROM in its `roms` folder,
-or in an older one-game download's folder for a ROM there. To carry on from an
-emulator or a flash cart, copy your save in under that name.
-
-**Pictures:** each game shows its box art. For your own, put a square JPEG
-or PNG in `/switch/pokemon-ds-wide/icons/` named after the game's code: `IRBO`
-Black, `IRAO` White, `IREO` Black 2, `IRDO` White 2, `IPKE` HeartGold, `IPGE`
-SoulSilver, `CPUE` Platinum (e.g. `icons/IREO.jpg`).
-
-**Recommended: start each game from the HOME Menu.** In the all-in-one's
-settings (**Y** in the list), **HOME MENU ICONS** puts an icon for each game in
-the list on the Switch's HOME Menu, with its box art, which starts that game
-straight away with no holding R. It is made on your console (no PC or keys
-file). Like any forwarder, the icons need sigpatches to start. Keep
-`/switch/pokemon-ds-wide/` where it is, as the icons start the program in it;
-choose HOME MENU ICONS again after adding games. Each game then has its own
-entry, so sys-clk (below) can have its own settings for it. To remove one:
-Options on its icon, Data Management, Delete Software.
-
-**sys-clk** (recommended for full speed), handheld. With a forwarder, start the
-game, open sys-clk's overlay and set these for that game's own profile: they
-then apply whenever you play it, and only then. Without one, set them for the
-game you start the Homebrew Menu from, or as the global profile.
-
-| | |
-|---|---|
-| CPU | 1785 MHz (1581 is enough for most places) |
-| GPU | 460 MHz (the highest of the console's own handheld speeds; no need to go higher) |
-| Memory | 1600 MHz |
-
-Without sys-clk the games run at the console's normal speeds and drop frames
-in busy places.
-
-**Settings** (all of them: [Settings](#settings)). Recommended on the Switch:
-
-| Setting | Recommended | What it does |
-|---|---|---|
-| 60 FPS | ON | in-between frames: the games draw their 3D at 30 fps |
-| BATTLE BUTTONS | PANEL | Black 2, White 2, Black and White: the game's own FIGHT, BAG, RUN and POKÉMON panel beside the battle (Black and White also have STRIP: large buttons in the message box) |
-| WORLD DETAIL | 720 | lines the wide world is drawn with (540 if you want headroom) |
-| LOWER DETAIL WHEN BUSY | OFF | ON: fewer lines for a moment instead of slowing down |
-
-The world is always drawn by the Switch's graphics chip, and each frame is
-shown at an even time, a frame after it is made (smoother in busy towns and
-battles). The games run on melonDS's FAST JIT. If a start ever fails with it,
-the next one falls back by itself (hold L while starting for the interpreter).
-
----
-
-## On Android
-
-1. **Download** [`pokemon-ds-wide-android.apk`](../../releases/tag/android-v1) on
-   your phone and open it. Android asks to allow installing apps from your
-   browser or Files app the first time: allow it, then install.
-2. **Put your ROMs** in a folder on the phone (any names), for example `ROMs` in
-   its internal storage.
-3. **Start Pokemon DS**, tap the screen, allow access to files, and pick that
-   folder. Tap a game twice (or press A on a controller) to play.
-
-**Controls:** on-screen buttons (D-pad, A, B, X, Y, L, R, START, SELECT and
-MENU at the top) while you play by touch; tap the picture itself to touch the
-DS's touch screen. A controller (Bluetooth or USB: Xbox, PlayStation, Backbone,
-Razer Kishi and others) plays as a DS and hides the on-screen buttons; its
-**Start** opens the pause menu and its right trigger fast forwards. **CONTROLS > KEYS
-AND BUTTONS** in the pause menu changes which button does what.
-
-**Saves** go in a `saves` folder inside your ROMs folder (made for you). The
-settings and `game.log` are in `Android/data/io.github.mamesj.pokemonds/files`.
-
-**What it needs:** Android 7.0 or newer on a 64-bit phone. The 3D world is drawn
-by the processor at 720P to start (3D RESOLUTION in the settings: Y in the list,
-or SETTINGS at the top right). Tested on a Pixel 9 Pro XL, where it runs at full
-speed; please tell us how yours runs (see [Reporting a bug](#reporting-a-bug)).
-
----
-
-## The games
-
-### Pokémon Black 2 and White 2
-
-| | |
-|---|---|
-| ![Black 2: Black Kyurem against a wild Crustle, with the game's FIGHT, BAG, RUN and POKÉMON panel beside the battle](docs/screenshots/black2-black-kyurem-battle.jpg) | ![White 2: White Kyurem against a wild Tropius, with the FIGHT panel beside the battle](docs/screenshots/white2-white-kyurem-battle.jpg) |
-| ![Black 2: the view from Aspertia's lookout, sky and mountains carried to the edges](docs/screenshots/black2-aspertia-lookout.jpg) | ![Black 2: Castelia City's pier](docs/screenshots/black2-castelia-pier.jpg) |
-
-- **ROMs:** any English copy (US or Europe), trimmed or not, including the
-  "NDSi Enhanced" one. Other languages put the game's code elsewhere: the
-  program says so instead of starting.
-- **Saves:** `black2.sav` and `white2.sav` (`tools/bw2/convert_save.py` turns
-  `.dsv` and Action Replay saves into the raw 512 KB save).
-- **What you get:** battles (single, double, triple, rotation) with the HP boxes
-  at the edges of the wide view and the battle buttons beside them; menus, the
-  bag and the save screen laid out for one screen; and more of the map loaded
-  around you, so the wide view never runs out of land.
-
-### Pokémon SoulSilver and HeartGold
-
-![SoulSilver: a wild Meowth appears and Lugia is sent out, in widescreen](docs/screenshots/soulsilver-lugia-battle.gif)
-
-| | |
-|---|---|
-| ![HeartGold: Totodile against a wild Pidgey on Route 29, with FIGHT, BAG, RUN, POKÉMON and the party beside the battle](docs/screenshots/heartgold-totodile-battle.jpg) | ![SoulSilver: Lugia following you along Route 7](docs/screenshots/soulsilver-lugia-following.jpg) |
-
-- **ROMs:** the English US versions. Other versions start, but without the
-  one-screen layouts.
-- **Saves:** `soulsilver.sav` and `heartgold.sav` (the same format, so either
-  game reads the other's).
-- **What you get:** Johto and Kanto in widescreen, with your partner Pokémon
-  walking behind you; battles with their buttons beside the action; menus laid
-  out for one screen. Where this project started: the original ssrecomp was
-  SoulSilver on the PC.
-
-### Pokémon Black and White
-
-| | |
-|---|---|
-| ![Black: Reshiram against a wild Mantyke, with the game's FIGHT, BAG, RUN and POKÉMON panel beside the battle](docs/screenshots/black-reshiram-battle.jpg) | ![White: Zekrom in battle, with the FIGHT panel beside it](docs/screenshots/white-zekrom-battle.jpg) |
-| ![Black: a double battle, Reshiram and Excadrill against a wild Pelipper and Mantyke, the HP boxes down the edges](docs/screenshots/black-reshiram-double.jpg) | ![Black: Nimbasa City in widescreen](docs/screenshots/black-nimbasa.jpg) |
-
-- **ROMs:** any English copy (US or Europe), trimmed or not.
-- **Saves:** `black.sav` and `white.sav` (the same format, so either game reads
-  the other's; `tools/bw2/convert_save.py` turns `.dsv` and Action Replay saves
-  into the raw 512 KB save).
-- **What you get:** Unova's first adventure with the same treatment as Black 2:
-  battles (single, double, triple, rotation) with the HP boxes at the edges of
-  the wide view and the battle buttons beside them; its own layouts for the
-  start menu, the X menu, the save screen, the Badge Case and the Pokédex; and
-  the C-Gear's question at the start answered for you.
-
-### Pokémon Platinum
-
-| | |
-|---|---|
-| ![Platinum: Infernape against a wild Machoke, with FIGHT, BAG, RUN and POKÉMON beside the battle](docs/screenshots/platinum-infernape-battle.jpg) | ![Platinum: Snowpoint City in the snow, in widescreen](docs/screenshots/platinum-snowpoint.jpg) |
-
-- **ROM:** the English US version (game code `CPUE`), trimmed or not.
-- **Save:** `platinum.sav`.
-- **What you get:** Sinnoh in widescreen, the snow and rain reaching the edges
-  of the view; battles with their buttons and moves beside the action; the X
-  menu at the right edge of the view, and the Bag, party, Pokédex, map and
-  other menus laid out for one screen.
-
----
-
-## Under the hood
-
-The widescreen world is drawn by a graphics chip: your graphics card with
-OpenGL on a PC, the Switch's own with deko3D. On the Switch, Black 2 runs at
-(or a whisker under) 60 fps at 720p in towns and battles, measured on a Switch
-OLED in handheld mode; a PC has room to spare, and draws the same picture up to
-4K. The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
-
-## Known limits
-
-- Black, White, Black 2 and White 2: English (US/Europe) versions only. SoulSilver,
-  HeartGold and Platinum: US versions only.
-- Platinum: the Pokétch (the watch on the touch screen) isn't shown during
-  normal play; its apps are one press of the screen-swap button away.
-- SoulSilver and HeartGold: at map borders (Route 29 and New Bark Town, Celadon
-  City and Route 16), parts of the neighbouring map pop in and out at the sides
-  of the wide view. Loading more of the map, as Black 2 and White 2 do, should
-  fix it.
-- PC: speeds on a range of PCs are estimates so far (see above).
-- Mac: tested on one Mac so far (a MacBook Air M1).
-- Android: tested on one phone so far (a Pixel 9 Pro XL).
-- Found a bug? See [Reporting a bug](#reporting-a-bug).
-
-## What's next
-
-- **Pokémon Omega Ruby**: in the works, as its own project.
-- **Native ports**: the dream, hopefully for all of them. Optimistic, but we're
-  aiming for it.
-
-## Reporting a bug
-
-Open a **[bug report](https://github.com/mamesj/pokemon-ds-widescreen/issues/new?template=bug_report.yml)**
-(you need to be signed in to GitHub). The form asks for the game, your ROM's
-version and the **`game.log`** file, which says what the program did:
-
-1. **Find it:** on a PC, `game.log` is in the folder you unpacked the download
-   to. On the Switch it is in the game's folder on the SD card:
-   `/switch/pokemon-ds-wide/` for the all-in-one, otherwise the game's own
-   folder (e.g. `/switch/pokemon-black2-wide/`). It is written again each time
-   the game starts, so copy it straight after the problem.
-2. **Switch: get it onto a computer.** Put the SD card in a card reader; or,
-   leaving it in the Switch, use Hekate's **Tools > USB Tools > SD Card** (or
-   DBI's MTP mode) to see the card on the computer over USB; or an FTP app such
-   as ftpd over Wi-Fi.
-3. **Add it to the form:** drag the file into the `game.log` box.
-
-A screenshot or short video helps too. Please never attach your ROM. A white or
-black screen when a game starts usually means the ROM isn't one the program
-plays: an English copy of Black, White, Black 2 or White 2 (US or Europe), or
-the English US copy of SoulSilver, HeartGold or Platinum, unchanged (no
-patches, translations, randomizers or trimming).
-
-## Support
-
-Tips are welcome but never expected:
-[buy me a coffee](https://buymeacoffee.com/mamesj) or
-[PayPal](https://paypal.me/mamesj).
-
-## Credits and licence
-
-A fork of [ClickingMaster/ssrecomp](https://github.com/ClickingMaster/ssrecomp)
-(Pokémon SoulSilver recompiled for single-screen devices), which gave this its
-single-screen and widescreen view; [its README](docs/original-ssrecomp-README.md)
-covers that project. Function names come from the
-[pokebw2](https://github.com/fuddlesworth/pokebw2) and
-[aletheia](https://github.com/Project-Holon/aletheia) decompilations (only their
-symbol files), Platinum's from a build of
-[pret/pokeplatinum](https://github.com/pret/pokeplatinum); SoulSilver's and HeartGold's
-addresses come from ssrecomp's own SoulSilver layout. The DS is emulated by [melonDS](https://melonds.kuribo64.net).
-The Switch's HOME MENU ICONS are made the way [sphaira](https://github.com/ITotalJustice/sphaira)
-makes its forwarders, with its homebrew loader (`tools/switch/forwarder`, GPL-3.0, based on
-nx-hbloader).
-
-GPL-3.0-or-later (see `LICENSE`), as required by melonDS. Not affiliated with
-or endorsed by Nintendo, Game Freak, The Pokémon Company or the melonDS
-project; Pokémon is a trademark of its owners. The box art in the PC game list belongs to
-Nintendo, Creatures, GAME FREAK and The Pokémon Company and is shown only to tell the games
-apart; it is not part of this repository's code. If you hold the rights and want it removed,
-open an issue and it will be taken out.
-
----
-
-Built with the help of [Claude](https://claude.ai), Anthropic's AI.
+| `cannot listen on port 4747` | Un relais tourne déjà : ferme-le (Ctrl+C dans sa fenêtre) ou prends un autre `--port`. |
+| `this PC has no Tailscale address` | Tailscale n'est pas lancé ou pas connecté. |
+| `WRONG PASSWORD` chez un ami | Son `pokerace.cfg` ne vient pas du dernier zip : refais le zip (étape 4) après tout changement de mot de passe. |
+| Le jeu ne voit personne | Vérifie la page depuis le téléphone (étape 3), puis le pare-feu de Windows. |
+
+Le détail technique (protocole, règles, effets, tests) est dans [`docs/multiplayer.md`](docs/multiplayer.md).
+Les tests du relais : `python -m unittest discover pokerace`.
+
+## D'où ça vient
+
+PokéRace est construit sur [Pokémon DS Widescreen](https://github.com/mamesj/pokemon-ds-widescreen)
+de mamesj et de ses contributeurs (le jeu en un seul écran large, 60 images par seconde), lui-même
+construit sur [melonDS](https://melonds.kuribo64.net/). Le README de ce projet de départ, en
+anglais (manettes, sauvegardes, plateformes), est dans
+[`docs/README-widescreen.md`](docs/README-widescreen.md). Licence : GPL-3.0 ([`LICENSE`](LICENSE)).
+Pokémon est une marque de Nintendo, Creatures et GAME FREAK ; ce projet n'y est pas lié.

@@ -17,6 +17,19 @@
 *.nef
 # Per-user settings and test output
 ssrecomp.cfg
+pokerace.cfg
+# The official map images the organiser sends to the relay (Nintendo's art: never committed)
+/pokerace/web/maps/
+# The wheel's sound (the organiser's own download) and their odds for it
+/pokerace/web/sounds/
+/pokerace/wheel_odds.json
+/pokerace/room_rules.json
+# The rooms as the relay left them (players' names, their game's progress)
+/pokerace/rooms.json
+# The host's password and organiser's key (pokerace/host.py)
+/pokerace/hote.cfg
+/pokerace/rooms.bad*.json
+/pokerace/rooms.new
 /build.log
 /game.log
 /test/

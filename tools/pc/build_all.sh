@@ -105,6 +105,10 @@ python3 tools/bw2/funcmap.py build-decomp-pokew2/config/w2_us/arm9 - "$DATA/func
 python3 tools/bw1/funcmap.py build-decomp-aletheia/layout/function_addrs.tsv - "$DATA/funcs/IRBO.txt"
 python3 tools/bw1/funcmap.py build-decomp-aletheia/layout/function_addrs.tsv - "$DATA/funcs/IRAO.txt" --white
 cp tools/platinum/CPUE.txt "$DATA/funcs/CPUE.txt"
+# (HeartGold and SoulSilver: only the race's few functions, the same addresses in both, watched beside
+# their own probes: frontend/funcwatch.h, AttachAfter. The table has no comments: every line counts.)
+cp tools/soulsilver/race_funcs.txt "$DATA/funcs/IPKE.txt"
+cp tools/soulsilver/race_funcs.txt "$DATA/funcs/IPGE.txt"
 
 # The build: the JIT for every game, no libpng (screenshots are for tests), OpenGL for WORLD ON
 # GPU (WGL on Windows, EGL on Linux), and SSE rather than the building machine's AVX2
@@ -114,6 +118,9 @@ COMMON=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DSSR_JIT=ON -DSSR_PC_ALL_GAMES=ON -
 ART="${SSR_PC_ART:-}"
 [ -n "$ART" ] && { [ -d "$ART" ] || fail "SSR_PC_ART: no such folder: $ART"; ART="$(realpath "$ART")"; say "Pictures for the game list: $ART"; }
 COMMON+=(-DSSR_PC_ART="$ART")
+# PokeRace's game version: the time of the newest source file, the same for the Windows and the
+# Linux build of one source, so the relay can tell a friend whose game is older (mp_net.cpp).
+COMMON+=(-DSSR_BUILD="$(find frontend runtime melonDS/src CMakeLists.txt -type f -printf '%T@\n' | sort -n | tail -1 | cut -d. -f1)")
 mkdir -p build-pc-dist
 
 # The folder the player unpacks: the program, its function tables, an empty roms folder and the
@@ -132,7 +139,7 @@ stage() {
 check_contents() { # list of paths, one per line, relative to the download's top folder
     python3 -c "
 import re, sys
-ok = re.compile(r'^pokemon-ds-wide/(pokemon-ds-wide|Pokemon DS Launcher\.exe|SDL2\.dll|libSDL2-2\.0\.so\.0|LICENSE\.txt|LICENSE-SDL2\.txt|README\.txt|roms/|data/|data/funcs/|data/funcs/(IREO|IRDO|IRBO|IRAO|CPUE)\.txt)?$')
+ok = re.compile(r'^pokemon-ds-wide/(pokemon-ds-wide|Pokemon DS Launcher\.exe|SDL2\.dll|libSDL2-2\.0\.so\.0|LICENSE\.txt|LICENSE-SDL2\.txt|README\.txt|roms/|data/|data/funcs/|data/funcs/(IREO|IRDO|IRBO|IRAO|CPUE|IPKE|IPGE)\.txt)?$')
 bad = [l for l in sys.stdin.read().splitlines() if l and not ok.match(l)]
 if bad: sys.exit('unexpected files in the download: %s' % bad)
 "

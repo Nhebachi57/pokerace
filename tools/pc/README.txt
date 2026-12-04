@@ -85,7 +85,9 @@ CONTROLS
 Controller (Xbox, PlayStation, Switch Pro and others): plays as a DS, with the touch screen's
 buttons shown in the view. Hold the right trigger to fast forward (up to 4x).
 Its START (Menu on Xbox, Options on PlayStation) opens the menu; START BUTTON in the settings
-makes it the DS's START instead.
+makes it the DS's START instead. CONTROLLER BUTTONS in the menu shows each DS button's controller
+button and changes it: choose the DS button, then press its new button (Esc gives up); RESET TO
+DEFAULTS brings back A for A, B for B and the others. The menu goes by your A and B too.
 
 Keyboard:
   Arrow keys       D-pad
@@ -101,12 +103,10 @@ Keyboard:
   F1               show the other DS screen
   Left Shift       fast forward while held
 
-Changing them: CONTROLS > KEYS AND BUTTONS in the menu (Esc) lists the DS's buttons, the menu, fast forward and
-swapping the screens, with the key or button each has. Choose one and press the key or button
-to give it (Esc, or waiting 5 seconds, leaves it as it was); CHANGING at the top switches
-between the keyboard and a controller. Giving one a key or button another one had swaps the
-two. RESET ALL puts them back. The game list follows the ones you change (A plays, B goes back,
-Y opens the settings).
+On another keyboard layout (AZERTY, QWERTZ...) the DS buttons are on the keys in the same places
+(on AZERTY: W for B, Q for Y, A for L, Z for R). KEYBOARD KEYS in the menu shows each DS button's key and
+changes it: choose the button, then press its new key (Esc gives up); RESET TO DEFAULTS brings
+back the keys above. The menu also goes by your keys for A, B and the D-pad.
 
 
 SOURCE AND LICENCE

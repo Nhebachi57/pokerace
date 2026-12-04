@@ -83,6 +83,7 @@ public:
         glGenBuffers(1, &DrawUBO);
         glGenBuffers(4, SSBO);
         glGenBuffers(1, &ReadPBO);
+        glGenBuffers(1, &DepthPBO);
         glGenVertexArrays(1, &EmptyVAO);
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, SSBO[2]);
         glBufferData(GL_SHADER_STORAGE_BUFFER, 512 * 1024, nullptr, GL_DYNAMIC_DRAW);
@@ -118,6 +119,7 @@ public:
         glDeleteBuffers(1, &AtlasBuf);
         glDeleteBuffers(4, SSBO);
         glDeleteBuffers(1, &ReadPBO);
+        glDeleteBuffers(1, &DepthPBO);
         glDeleteVertexArrays(1, &EmptyVAO);
         FreeTargets();
     }
@@ -255,6 +257,16 @@ public:
         glBindBuffer(GL_PIXEL_PACK_BUFFER, ReadPBO);
         glPixelStorei(GL_PACK_ALIGNMENT, 4);
         glReadPixels(0, 0, W, H, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+        // The depth too, when asked for (W-buffering's 1/W only keeps its values with
+        // glClipControl's 0 to 1).
+        DepthRead = WideGpuDepthWanted.load(std::memory_order_relaxed) && (!f.WDepth || ClipControl);
+        DepthReadW = f.WDepth;
+        if (DepthRead)
+        {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, MainFBO);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, DepthPBO);
+            glReadPixels(0, 0, W, H, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        }
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
         glFlush();
         const GLenum err = glGetError();
@@ -274,7 +286,27 @@ public:
         if (p) memcpy(out, p, (size_t)W * H * 4);
         else memset(out, 0, (size_t)W * H * 4);
         glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        DepthOk[slot] = false;
+        DepthW[slot] = DepthReadW;
+        if (DepthRead)
+        {
+            std::vector<float>& d = DepthSlots[slot];
+            d.resize((size_t)W * H);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, DepthPBO);
+            if (const void* q = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY))
+            {
+                memcpy(d.data(), q, d.size() * sizeof(float));
+                DepthOk[slot] = true;
+            }
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        }
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    }
+
+    const float* Depth(int slot, bool& w) override
+    {
+        w = DepthW[slot];
+        return DepthOk[slot] ? DepthSlots[slot].data() : nullptr;
     }
 
 private:
@@ -322,6 +354,8 @@ private:
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fprintf(stderr, "[widegpu] final framebuffer incomplete\n");
         glBindBuffer(GL_PIXEL_PACK_BUFFER, ReadPBO);
         glBufferData(GL_PIXEL_PACK_BUFFER, (size_t)w * h * 4, nullptr, GL_STREAM_READ);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, DepthPBO);
+        glBufferData(GL_PIXEL_PACK_BUFFER, (size_t)w * h * sizeof(float), nullptr, GL_STREAM_READ);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     }
 
@@ -335,6 +369,10 @@ private:
     ClipControlFn ClipControl = nullptr;
     std::vector<u32> Slots[3];
     u64 TexVersion = 0;
+    GLuint DepthPBO = 0;
+    bool DepthRead = false, DepthReadW = false; // (the last Submit's)
+    bool DepthOk[3] {}, DepthW[3] {};
+    std::vector<float> DepthSlots[3];
 };
 }
 
@@ -423,6 +461,9 @@ public:
         std::lock_guard<std::mutex> lock(Mutex);
         return !Work || Finished;
     }
+
+    // (Fetched by the thread before Fetch here returns, like the picture.)
+    const float* Depth(int slot, bool& w) override { return Inner ? Inner->Depth(slot, w) : nullptr; }
 
 private:
     void Run()

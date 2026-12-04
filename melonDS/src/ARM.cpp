@@ -661,6 +661,19 @@ void ARMv5::Execute()
         {
             u32 instrAddr = R[15] - ((CPSR&0x20)?2:4);
 
+            // ssrecomp: a block starting at a watched address (see SsrWatch.h). Checked before
+            // the lookup, as the first run of a block happens while it is compiled. Between two
+            // blocks every register is in R[], so the hook may send the processor elsewhere
+            // (JumpTo: the PokeRace teleport, frontend/mp_game.h), and the block run is then the
+            // one there.
+            if (SsrWatch.Test(instrAddr))
+            {
+                SsrWatch.Between = true;
+                SsrWatch.Hook(SsrWatch.User, instrAddr, CPSR & 0x20);
+                SsrWatch.Between = false;
+                instrAddr = R[15] - ((CPSR&0x20)?2:4);
+            }
+
             if ((instrAddr < FastBlockLookupStart || instrAddr >= (FastBlockLookupStart + FastBlockLookupSize))
                 && !NDS.JIT.SetupExecutableRegion(0, instrAddr, FastBlockLookup, FastBlockLookupStart, FastBlockLookupSize))
             {
@@ -668,11 +681,6 @@ void ARMv5::Execute()
                 Log(LogLevel::Error, "ARMv5 PC in non executable region %08X\n", R[15]);
                 return;
             }
-
-            // ssrecomp: a block starting at a watched address (see SsrWatch.h). Checked before
-            // the lookup, as the first run of a block happens while it is compiled.
-            if (SsrWatch.Test(instrAddr))
-                SsrWatch.Hook(SsrWatch.User, instrAddr, CPSR & 0x20);
 
             JitBlockEntry block = NDS.JIT.LookUpBlock(0, FastBlockLookup,
                 instrAddr - FastBlockLookupStart, instrAddr);

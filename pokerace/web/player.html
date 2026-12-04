@@ -1,0 +1,972 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PokéRace · Joueur</title>
+<link rel="stylesheet" href="/theme.css">
+<style>
+  main { max-width: 760px; margin: 0 auto; }
+  .links { width: 100%; font-size: 14px; }
+  .links th { padding: 0 8px 8px 0; text-align: left; }
+  .links td { padding: 8px 8px 8px 0; border-top: 1px solid var(--line); }
+  .link-mon { font-weight: 500; }
+  .link-mon.muted { font-weight: 400; }
+  .link-mon.dead { color: var(--bad); }
+  /* (Mon équipe in a Soul-Link: each Pokemon beside the teammate's linked one.) */
+  .pairs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; }
+  .pairs .mon { width: auto; min-width: 0; }
+  .pairs .mon.named { align-content: center; min-height: 48px; color: var(--ink-2); border-style: dashed; background: none; }
+  .pairs .mon.named.split { color: var(--bad); border-color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); }
+  .pairs .tie { text-align: center; color: var(--ink-2); }
+  .play { padding: 12px 0; border-top: 1px solid var(--line); }
+  .play:first-child { padding-top: 0; border-top: none; }
+  .play .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .play input[type=number] { width: 112px; }
+  .play.hot { padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--bad) 12%, transparent); }
+  .play ul { margin: 4px 0; padding-left: 20px; }
+  /* (Ta mission secrète: the bingo, 4 × 4 even on a phone; a cell done says ✓ and "fait", not by
+     its colour alone.) */
+  .bingo { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 4px; margin-top: 8px; font-size: clamp(11px, 3vw, 13px); line-height: 1.3; }
+  .bingo td { padding: 6px; border: 2px solid transparent; border-radius: 8px; background: var(--raised); vertical-align: top; overflow-wrap: anywhere; hyphens: auto; }
+  .bingo td.half { border-color: var(--ok); }
+  .bingo td.done { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, var(--raised)); }
+  .bingo small { display: block; margin-top: 2px; color: var(--ink-2); }
+  .bingo .counts { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 4px; }  /* (side by side when they fit) */
+  .bingo .count { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bingo .count.ok { color: var(--ok); }
+  @media (max-width: 480px) { .bingo { border-spacing: 2px; } .bingo td { padding: 4px; } }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .odds { width: 100%; margin-top: 12px; }
+  .odds th { padding: 0 8px 8px 0; text-align: left; }
+  .odds td { padding: 8px 8px 8px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  .odds .bonus { color: var(--ok); font-weight: 600; } .odds .malus { color: var(--bad); font-weight: 600; }
+  .odds .pct { text-align: right; white-space: nowrap; }
+  .odds tr.off { opacity: .45; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  .row > div { flex: 1 1 160px; }
+  .row input:not([type=checkbox]), .row select { width: 100%; }
+  .bad { color: var(--bad); }
+  .head { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; }
+  .head h2 { margin: 0; }
+  .clock { margin: 12px 0 0; font: 500 28px/1.1 var(--pixel); font-variant-numeric: tabular-nums; }
+  .facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .facts li { padding: 4px 12px; border-radius: 8px; background: var(--raised); font-size: 13px; }
+  .compass { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .compass li { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 10px; background: var(--raised); }
+  .compass .arrow { display: inline-block; width: 28px; height: 28px; line-height: 28px; text-align: center; font-size: 20px; transition: transform .4s var(--ease); }
+  .compass .far { color: var(--bad); font-weight: 600; }
+  .rivals { display: grid; gap: 8px; margin-top: 12px; }
+  .rivals button { text-align: left; }
+  .rivals button small { color: var(--ink-2); }
+  .music input[type=range] { width: 100%; height: auto; padding: 0; border: none; accent-color: var(--accent); }
+  .music output { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .music-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; margin-bottom: 8px; padding: 12px; border-radius: 12px; background: var(--raised); }
+  .music-bar button { width: 48px; min-height: 48px; height: 48px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+  .music-bar svg { width: 22px; height: 22px; fill: currentColor; }
+  .music-bar strong, .music-bar small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .music-bar small { color: var(--ink-2); font-size: 12px; }
+  .music-bar .when { color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+  .music-bar.quiet strong { color: var(--ink-2); }
+  #signinMsg:empty, #musicMsg:empty { display: none; }
+  #log .log { max-height: 420px; }
+  #log .log li.mate { border-left: 3px solid var(--gold); padding-left: 6px; background: var(--raised); }
+  #log .log li.mate .ally { color: var(--gold); }
+  /* On a computer's screen (1920 × 1080 and the like): everything on one screen, no scrolling. The
+     race, the duels and the strategy; the map as big as it fits (map.js, canvas.fit) with the
+     journal under it; the team, the music and the wheel. A column scrolls by itself only when it has
+     more than the screen holds. */
+  @media (min-width: 1280px) and (min-height: 700px) {
+    body { padding: 12px 20px; }
+    main { max-width: none; height: calc(100vh - 24px); display: flex; flex-direction: column; }
+    .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; margin-bottom: 12px; }
+    .top h1, .top .sub { margin: 0; }
+    .top .menus { order: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 0 auto; }
+    #signin { align-self: center; width: min(760px, 100%); }
+    #mine:not([hidden]) { flex: 1; min-height: 0; display: grid; gap: 16px;
+                          grid-template: "race map me" minmax(0, 1fr) / minmax(300px, 360px) minmax(0, 1fr) minmax(300px, 360px); }
+    .col, .col-map { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; }
+    .col-race { grid-area: race; } .col-map { grid-area: map; } .col-me { grid-area: me; }
+    #mine .card { margin: 0; padding: 16px; }
+    #mine .card > p.muted { font-size: 13px; line-height: 1.4; }
+    .map-card { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; }
+    .map-fit { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+    .map-fit canvas.map { margin: 0 auto; }
+    .map-fit .map-zoom, .map-fit .region-switch { position: absolute; z-index: 1; top: 8px; margin: 0; }
+    .map-fit .map-zoom { right: 8px; } .map-fit .region-switch { left: 8px; }
+    /* (The bingo between the map and the journal, as wide as the map: its cells' words on fewer
+       lines. The column scrolls when they are too tall together, rather than the map shrinking
+       to nothing.) */
+    .col-map { overflow-y: auto; }
+    .map-card { min-height: min(400px, 50vh); }
+    .map-foot { flex: none; display: flex; flex-direction: column; gap: 12px; }
+    .bingo-card .bingo { margin-top: 4px; font-size: 12px; border-spacing: 3px; }
+    .bingo-card .bingo td { padding: 4px 6px; }
+    .bingo-card > p.muted { font-size: 12px; }
+    .journal { flex: none; height: clamp(120px, 14vh, 180px); min-height: 0; display: flex; flex-direction: column; }
+    #log { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    #log .log { flex: 1; min-height: 0; max-height: none; }
+  }
+  /* (Wider: the race, the duels and the strategy flow into two columns, the second taking what the
+     first cannot hold, the strategy's parts whole.) */
+  @media (min-width: 1700px) and (min-height: 700px) {
+    #mine:not([hidden]) { grid-template-columns: 696px minmax(0, 1fr) 340px; }
+    .col-race { display: block; columns: 2; column-gap: 16px; column-fill: auto; }
+    .col-race > .card { margin: 0 0 12px; break-inside: avoid; }
+    .col-race > #playCard { break-inside: auto; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+    #plays .play { break-inside: avoid; }
+  }
+  /* On a phone, and any screen too small for the above: the PC's columns as four tabs (the race,
+     the strategy, the map and the journal, the team), chosen at the bottom, under the thumb. A dot
+     on a tab: news there (a duel, a strategy's play, a journal line) since it was last open. */
+  .tabs { display: none;
+    --i-map: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21'/%3E%3Cline x1='9' x2='9' y1='3' y2='18'/%3E%3Cline x1='15' x2='15' y1='6' y2='21'/%3E%3C/svg%3E");
+    --i-ball: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3 12h6M15 12h6'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E"); }
+  @media not all and (min-width: 1280px) and (min-height: 700px) {
+    body { padding: 12px 16px calc(88px + env(safe-area-inset-bottom)); }
+    .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 12px; }
+    .top h1 { margin: 0; font-size: 20px; }
+    .top .sub { margin: 0; font-size: 13px; }
+    .top .menus { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+    .top nav.games { flex-wrap: nowrap; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+    #mine .card { margin-bottom: 12px; padding: 16px; }
+    #mine .card > p.muted, #mine .play p.muted { font-size: 13px; line-height: 1.4; }
+    .team { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); }
+    .team .team-who { grid-column: 1 / -1; }
+    .team .mon { width: auto; min-width: 0; }
+    #mine:not([data-tab="course"]) [data-tab="course"], #mine:not([data-tab="strategie"]) [data-tab="strategie"],
+    #mine:not([data-tab="carte"]) [data-tab="carte"], #mine:not([data-tab="equipe"]) [data-tab="equipe"] { display: none; }
+    .tabs { position: fixed; z-index: 20; inset: auto 0 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px;
+            padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
+            background: color-mix(in srgb, var(--card) 90%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+    .tabs button { position: relative; display: grid; justify-items: center; gap: 2px; min-height: 52px; padding: 6px 4px; border: none;
+                   border-radius: 12px; background: none; color: var(--ink-2); font-size: 12px; line-height: 1.2; }
+    .tabs button .ic { width: 22px; height: 22px; }
+    .tabs button[aria-pressed="true"] { background: var(--raised); color: var(--accent-ink); }
+    .tabs button.news::after { content: ""; position: absolute; top: 6px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%;
+                               background: var(--accent); box-shadow: 0 0 0 2px var(--card); }
+    .tabs:not([hidden]) ~ .game-note { bottom: calc(80px + env(safe-area-inset-bottom)); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header class="top" id="top">
+    <h1>PokéRace · Joueur</h1>
+    <p class="sub" id="status">Connexion au serveur…</p>
+  </header>
+
+  <section class="card" id="signin" hidden>
+    <h2>Qui es-tu ?</h2>
+    <p class="muted" style="margin:0 0 12px">Lance d'abord ton jeu : ton nom apparaît alors dans la liste. Le mot de passe est celui de la course, que l'organisateur t'a donné (la ligne <code>password=</code> de ton <code>pokerace.cfg</code>) : jamais un mot de passe à toi.</p>
+    <form id="signinForm" class="row">
+      <div><label for="room">Salle</label><input id="room" name="race-room" value="RACE1" maxlength="12" autocomplete="off" spellcheck="false" required></div>
+      <div><label for="name">Ton nom</label><select id="name" name="race-player" required><option value="">— lance ton jeu —</option></select></div>
+      <!-- ("new-password": a browser then fills in no saved login of this site.) -->
+      <div><label for="password">Mot de passe de la course</label><input id="password" name="race-password" type="password" autocomplete="new-password"></div>
+      <div style="flex:0 0 auto"><button class="main" type="submit">Entrer</button></div>
+    </form>
+    <p id="signinMsg" class="bad" role="alert"></p>
+  </section>
+
+  <div id="mine" hidden>
+   <div class="col col-race">
+    <section class="card" data-tab="course">
+      <div class="head">
+        <h2 id="hello"></h2>
+        <button id="signout" type="button">Changer de joueur</button>
+      </div>
+      <div class="clock" id="clock">—</div>
+      <div id="clockBar"></div>
+      <!-- (The organiser who plays: the race's buttons, the relay checking it is them as on /admin.) -->
+      <div class="controls" id="raceControls" hidden>
+        <button class="main" id="raceStart" type="button"></button>
+        <button id="racePause" type="button">Pause</button>
+        <button id="raceBug" type="button" title="Le chrono s'arrête, les jeux continuent : pour s'ajouter en ami sans perturber la course.">Pause bug</button>
+      </div>
+      <p class="bad" id="raceMsg" role="alert"></p>
+      <p class="finish-line" id="winner" hidden></p>
+      <div class="event-line" id="eventNow" hidden></div>
+      <ul class="facts" id="facts"></ul>
+    </section>
+    <section class="card" id="compassCard" data-tab="course" hidden>
+      <h2>Autour de toi</h2>
+      <p class="muted" style="margin:0 0 8px">Où sont les joueurs que ton jeu te montre, depuis toi (le haut de la flèche : le nord, comme sur la carte), et à combien de cases. À l'intérieur, la position compte depuis la dernière sortie.</p>
+      <ul class="compass" id="compass"></ul>
+    </section>
+    <section class="card" id="duelCard" data-tab="course" hidden></section>
+    <section class="card" id="playCard" data-tab="strategie" hidden>
+      <h2>Stratégie</h2>
+      <div id="plays"></div>
+      <div id="spyCard"></div>
+      <p id="playMsg" class="bad" role="alert"></p>
+    </section>
+   </div>
+   <div class="col-map">
+    <section class="card map-card" data-tab="carte">
+      <h2>La carte</h2>
+      <p class="muted" style="margin:0 0 10px">Les cases surprises ne s'y voient pas : à toi de les trouver. Clique ou + pour zoomer, glisse pour te déplacer.</p>
+      <div class="map-fit" id="mapBox"><canvas id="map" class="map"></canvas></div>
+    </section>
+    <div class="map-foot">
+     <section class="card bingo-card" id="bingoCard" data-tab="strategie" hidden></section>
+     <section class="card journal" data-tab="carte">
+      <h2>Mon journal</h2>
+      <p class="muted" style="margin:0">Tout ce qui t'est arrivé depuis le début, le plus récent en haut, avec l'épisode : la roue, les cases, les événements, les enchères, les paris, les primes, les duels, les coffres, les missions, tes captures et tes morts. En Soul-Link, les lignes de ton coéquipier aussi, marquées « Allié ».
+        <label>Voir : <select id="logKind"><option value="">tout</option><option value="play">roue et événements</option></select></label></p>
+      <div id="log" class="muted">Rien pour l'instant.</div>
+     </section>
+    </div>
+   </div>
+   <div class="col col-me" data-tab="equipe">
+    <section class="card">
+      <h2>Mon équipe</h2>
+      <div id="team" class="muted">Ton jeu n'a pas encore envoyé ton équipe.</div>
+    </section>
+    <section class="card" id="musicCard" hidden>
+      <h2>Musique de ton jeu</h2>
+      <p class="muted" id="musicNote" style="margin:0 0 12px"></p>
+      <div class="music" id="musicSet" hidden>
+        <div class="music-bar" id="musicBar">
+          <button id="musicPlay" class="main" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="musicIcon"></path></svg></button>
+          <div aria-live="polite"><strong id="songTitle"></strong><small id="songCode"></small></div>
+          <span class="when" id="songWhen"></span>
+        </div>
+        <p class="bad" id="musicSystem" role="alert" hidden>Windows a coupé le son de ton jeu : rien ne sort, ni musique ni bruitages. Clic droit sur le haut-parleur de la barre des tâches, « Ouvrir le mélangeur de volume », puis clique sur le haut-parleur barré de « Pokemon DS Launcher ».</p>
+        <label for="musicVolume">Volume de la musique : <output id="musicVolumeOut" for="musicVolume"></output></label>
+        <input id="musicVolume" type="range" min="0" max="100" step="5">
+        <label><input id="musicNormal" type="checkbox"> À vitesse normale quand le jeu accélère (seuls les bruitages et les cris accélèrent)</label>
+      </div>
+      <p id="musicMsg" class="bad" role="alert"></p>
+    </section>
+    <section class="card" id="wheelCard" hidden>
+      <h2>La roue · tes chances</h2>
+      <p class="muted" style="margin:0">Tes chances à toi, case par case : sans les cases que tu ne peux pas avoir maintenant, et penchées selon ton avance ou ton retard. Le bouton « i » dit tout ce que fait une case. Seule l'organisation règle la roue.</p>
+      <details id="wheelOdds"><summary>Voir les cases et leurs chances</summary><table class="odds"><thead><tr><th></th><th>Case</th><th class="pct">Ta chance</th></tr></thead><tbody id="oddsRows"></tbody></table></details>
+    </section>
+    <section class="card" id="linksCard" hidden>
+      <h2>Liens Soul-Link</h2>
+      <p class="muted" style="margin:0 0 10px">Chaque Pokémon est lié à celui de ton coéquipier attrapé au même endroit, dans le même ordre : si l'un tombe K.O., l'autre tombe aussi. Un Rappel Max de la roue ranime une paire : choisissez-la ensemble ici, et chacun ranime son Pokémon de la même ligne.</p>
+      <div id="links"></div>
+    </section>
+   </div>
+  </div>
+</main>
+<!-- (On a phone: the page's tabs, the style saying when; tab() opens one.) -->
+<nav class="tabs" id="tabs" aria-label="Parties de la page" hidden>
+  <button type="button" data-tab="course"><span class="ic" style="--i: var(--i-flag)"></span>Course</button>
+  <button type="button" data-tab="strategie"><span class="ic" style="--i: var(--i-dices)"></span>Stratégie</button>
+  <button type="button" data-tab="carte"><span class="ic" style="--i: var(--i-map)"></span>Carte</button>
+  <button type="button" data-tab="equipe"><span class="ic" style="--i: var(--i-ball)"></span>Équipe</button>
+</nav>
+<!-- (driver.js: the wheel's slots' details, a popover over their row; the page works without it.) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css">
+<script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js"></script>
+<script src="/race.js"></script>
+<script src="/map.js"></script>
+<script src="/wheel.js"></script>
+<script>
+// A player's own page: their race, their duel (they choose whom), their team, the map without the
+// tiles (they are the organiser's to see) and what happened to them.
+const $ = id => document.getElementById(id);
+$("top").prepend(pagesMenu("/joueur"));
+// (The page on one screen, as its style has it: the map then fits its box.)
+const ONE_SCREEN = matchMedia("(min-width: 1280px) and (min-height: 700px)");
+makeZoomable($("map"));
+let me = null, duelKey = "";
+const ERRORS = {
+  "wrong password": "Mot de passe refusé.",
+  "too many wrong passwords, wait a minute": "Trop d'essais : attends une minute.",
+  "no such player in the room": "Personne à ce nom dans cette salle : lance d'abord ton jeu (ton nom est celui de pokerace.cfg).",
+  "not your game": "Ce n'est pas ton jeu : sur ce PC, tu entres seulement à ton nom.",
+  "not signed in": "Ta session a expiré : reconnecte-toi.",
+  "one duel at a time": "Un autre duel est déjà en cours : attends qu'il finisse.",
+  "a game does not send its money: update it": "Un des deux jeux n'envoie pas son argent : il lui faut la dernière version.",
+  "a duel needs two players": "Choisis un autre joueur que toi.",
+  "choose a rival in the room": "Choisis un adversaire.",
+  "not in your inventory": "Ce n'est plus dans ton inventaire.",
+  "only in a Nuzlocke": "Seulement en Nuzlocke.",
+  "your game does not say where you are": "Ton jeu ne dit pas encore où tu es.",
+  "nothing done here": "Rien à refaire ici : ta 1re rencontre de cette zone est encore à faire.",
+  "no shiny done here": "Pas de chromatique à refaire ici.",
+  "used while the wheels turn": "Il se joue pendant que les roues tournent.",
+  "no malus turning for you": "Ta roue ne va pas tomber sur un malus.",
+  "both wheels must be turning": "Les deux roues doivent tourner.",
+  "you do not hold the potato": "Tu n'as plus la patate.",
+  "wait a moment": "Attends un instant avant de la repasser.",
+  "no chests for you": "Plus de coffres pour toi.",
+  "no revenge for you": "Plus de vengeance pour toi.",
+  "no legend for you": "Plus de légendaire à choisir.",
+  "choose one of the legends": "Choisis un des trois légendaires.",
+  "no Mega Stone for you": "Plus de Méga-Gemme à choisir.",
+  "choose one of the Mega Stones": "Choisis une des trois Méga-Gemmes.",
+  "choose one of the maluses": "Choisis un des malus.",
+  "no auction": "L'enchère est finie.",
+  "your game has not said its TMs": "Ton jeu n'a pas encore envoyé ses CT.",
+  "no such TM": "Cette CT n'existe pas.",
+  "the auction runs with the race": "L'enchère commence au début de l'épisode suivant.",
+  "bid more than the best": "Mise plus que la meilleure offre.",
+  "from 100 to 20000 P$": "Entre 100 et 20 000 P$.",
+  "your game does not say its money": "Ton jeu ne dit pas son argent.",
+  "not that much money": "Tu n'as pas autant d'argent.",
+  "one bet a badge": "Un pari par badge.",
+  "bet on a player in the room": "Parie sur un joueur de la salle.",
+  "one bounty at a time": "Une prime à la fois.",
+  "no bets in this race": "Pas de paris dans cette course.",
+  "no bounties in this race": "Pas de primes dans cette course.",
+  "bounties need three sides": "Pas de prime à deux camps : il faut au moins 3 joueurs en 1v1.",
+  "bets need three sides": "Pas de pari à deux camps : il faut au moins 3 joueurs en 1v1.",
+  "no malus for this rival": "Aucun malus possible pour cet adversaire.",
+  "your game is not connected": "Ton jeu n'est pas connecté : lance-le d'abord.",
+  "your game does not say its music: update it": "Ton jeu ne règle pas sa musique d'ici : il lui faut la dernière version.",
+  "bad music": "Réglage de la musique refusé.",
+  "organiser key needed": "Seul l'organisateur lance la course : ouvre la page d'organisation et connecte-toi.",
+  "the episode is already running": "L'épisode tourne déjà.",
+  "the episode is not running": "L'épisode n'est pas en cours.",
+  "the episode is not under way": "L'épisode n'est pas en cours.",
+};
+const say = (el, error) => { $(el).textContent = ERRORS[error] || "Refusé : " + error; };
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Pokerace-Player": "1" }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch (e) { return { ok: false, error: "le serveur ne répond pas" }; }
+}
+
+// The organiser's start, pause and bug pause, sent as /admin sends them (an empty key: this PC, or
+// the browser signed in on /admin); the relay refuses anyone else.
+async function raceAction(action) {
+  $("raceMsg").textContent = "";
+  try {
+    const r = await fetch("/api/race", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Key": "" },
+                                         body: JSON.stringify({ room: me.room, action }) });
+    const answer = await r.json();
+    if (!answer.ok) say("raceMsg", answer.error);
+  } catch (e) { say("raceMsg", "le serveur ne répond pas"); }
+}
+$("raceStart").onclick = () => raceAction("start");
+$("racePause").onclick = () => raceAction("pause");
+$("raceBug").onclick = () => raceAction("bug");
+
+function show() {
+  $("signin").hidden = !!me;
+  $("mine").hidden = !me && !VIEW;  // (a game's view shows its preview to anyone: race.js)
+  $("signout").hidden = !me;
+  $("musicCard").hidden = !me;
+  $("tabs").hidden = $("mine").hidden;
+  if (me) $("hello").textContent = "Salut " + me.name + " · salle " + me.room;
+}
+
+// On a phone (the style's tabs, when the page is not on one screen): the tab open, kept for the
+// next visit, and a dot on another whose news came since it was last open, each tab's news being
+// a list of what it shows: the duel's card, the strategy's plays, the journal's lines.
+const TAB_KEY = "pokerace-tab";
+const TAB_NEWS = {
+  course: () => $("duelCard").hidden ? [] : [($("duelCard").querySelector("h2") || {}).textContent],
+  strategie: () => [...document.querySelectorAll("#plays h3, #bingoCard:not([hidden]) h2")].map(h => h.textContent),
+  carte: () => ($("log").dataset.key || "").split("\n"),
+};
+const tabSeen = {};
+function tab(name) {
+  $("mine").dataset.tab = name;
+  for (const b of $("tabs").children) b.setAttribute("aria-pressed", b.dataset.tab === name);
+  try { localStorage.setItem(TAB_KEY, name); } catch (e) {}
+}
+function tabNews() {
+  $("tabs").querySelector('[data-tab="strategie"]').hidden = $("playCard").hidden;
+  if (!$("tabs").querySelector('[aria-pressed="true"]:not([hidden])')) tab("course");
+  for (const b of $("tabs").children) {
+    const now = (TAB_NEWS[b.dataset.tab] || (() => []))().filter(Boolean);
+    if (b.getAttribute("aria-pressed") === "true" || !tabSeen[b.dataset.tab]) tabSeen[b.dataset.tab] = new Set(now);
+    b.classList.toggle("news", now.some(x => !tabSeen[b.dataset.tab].has(x)));
+  }
+}
+$("tabs").addEventListener("click", ev => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  tab(b.dataset.tab);
+  tabNews();
+  scrollTo(0, 0);
+  if (b.dataset.tab === "carte" && $("map").redraw) $("map").redraw();  // (drawn while hidden, without its width)
+});
+try { tab(localStorage.getItem(TAB_KEY) || "course"); } catch (e) { tab("course"); }
+
+// Their game's music: its own settings (main.cpp's FAST FORWARD MUSIC and MUSIC VOLUME), which the
+// page asks it to change (server.py, /player/music) and shows as it last said them (/player/me).
+let musicTouched = 0;  // when the player last moved one: what the game says meanwhile moves nothing
+let musicOff = 0;  // the play / pause button: the game's music off (it goes on, unheard)
+let lastMusic = null;
+const musicVolumeShown = () => { $("musicVolumeOut").textContent = $("musicVolume").value + " %"; };
+// A song's name in the game's sound archive (music_mirror.h, Now: SEQ_ROAD_D_D, SEQ_BGM_VS_TRAINER,
+// SEQ_GS_R_1_29...) in words, by the first match; the name itself is shown under it.
+const SONGS = [
+  [/^(VS|BA)_?(NORAPOKE|POKE$)/, "Combat contre un Pokémon sauvage"],
+  [/^(VS|BA)_?(TSUYOPOKE|DPOKE|LEGEND)/, "Combat contre un Pokémon légendaire"],
+  [/^(VS|BA)_?GYM/, "Combat contre un Champion d'Arène"],
+  [/^(VS|BA)_?CHAMP/, "Combat contre le Maître de la Ligue"],
+  [/^(VS|BA)_?TRAIN/, "Combat contre un dresseur"],
+  [/^(VS|BA)_?|^BATTLE(PINCH|SUPERIOR)/, "Combat"],
+  [/^WIN/, "Victoire"],
+  [/^EYE/, "Un dresseur t'a repéré"],
+  [/^(POKECEN|POKESEN|PC_)/, "Centre Pokémon"],
+  [/GYM/, "Arène"],
+  [/^(T_|TOWN)/, "Bourg"],
+  [/^(C_|CITY)/, "Ville"],
+  [/^(R_|ROAD)/, "Route"],
+  [/^(D_|RYUUNOANA|CHAMPROAD|TANKOU|KAIDENPA)/, "Grotte, tour ou souterrain"],
+  [/^(TITLE|OPENING|P_TITLE)/, "Écran titre"],
+  [/BICYCLE/, "Vélo"],
+  [/^NAMINORI/, "Surf"],
+  [/^DIVING/, "Plongée"],
+  [/^SHINKA/, "Évolution"],
+  [/^KOUKAN/, "Échange"],
+  [/^FS$/, "Boutique"],
+  [/LABO|RABO|KENKYUJO/, "Laboratoire"],
+  [/^STARTING/, "Début de l'aventure"],
+  [/^(ENDING|END$|THEEND)/, "Générique de fin"],
+  [/^(POKEMON_LEAGUE|TAIKAI|BLD_DENDO|EV_DENDO|E_DENDOUIRI)/, "Ligue Pokémon"],
+  [/^(E_|THE_|EV_)/, "Événement"],
+  [/^GATE/, "Poste de contrôle"],
+  [/^SAFARI/, "Parc Safari"],
+  [/^(BATTLE_?SUBWAY|BATTLETOWER|BF_|WBT)/, "Zone de combat"],
+  [/^(WIFI|GTS|GURUGURU|GAME_SYNC|GLTERMINAL)/, "Communication"],
+];
+function songTitle(song) {
+  const name = song.replace(/^SEQ_(BGM_|GS_|PL_)?(SW_)?/, "");
+  return (SONGS.find(([re]) => re.test(name)) || [, "Musique du jeu"])[1];
+}
+const clock = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+// The bar: which music the game plays and whether it is heard (a game of before says neither).
+function showSong(music) {
+  const says = "song" in music, song = says && music.state !== "none" ? music.song : "";
+  $("songTitle").textContent = !says ? "Musique du jeu" : song ? songTitle(song) : "Pas de musique ici";
+  $("songCode").textContent = !says ? "Ton jeu ne dit pas laquelle joue : il lui faut la dernière version." : song;
+  $("songWhen").textContent = musicOff ? "Coupée" : !song ? "" : music.system_mute ? "Coupée par Windows"
+    : music.state === "paused" ? "En pause dans le jeu"
+    : Number($("musicVolume").value) === 0 ? "Volume à 0" : "En lecture · " + clock(music.elapsed || 0);
+  $("musicSystem").hidden = !music.system_mute;
+  $("musicBar").classList.toggle("quiet", !!musicOff || !song || !!music.system_mute || music.state === "paused");
+  $("musicPlay").setAttribute("aria-label", musicOff ? "Remettre la musique" : "Couper la musique");
+  $("musicIcon").setAttribute("d", musicOff ? "M8 5v14l11-7z" : "M7 5h4v14H7zM13 5h4v14h-4z");
+}
+function showMusic(music) {
+  lastMusic = music;
+  $("musicSet").hidden = !music;
+  $("musicNote").textContent = music
+    ? "Les bruitages et les cris restent comme ils sont. Aussi dans le menu du jeu (Échap) : FAST FORWARD MUSIC et MUSIC VOLUME."
+    : "Lance ton jeu (sa dernière version) : tu régleras sa musique d'ici.";
+  if (!music) return;
+  if (Date.now() - musicTouched >= 3000) {
+    $("musicNormal").checked = !!music.normal;
+    musicOff = music.off;
+    $("musicVolume").value = music.volume;
+    musicVolumeShown();
+  }
+  showSong(music);
+}
+async function sendMusic() {
+  musicTouched = Date.now();
+  musicVolumeShown();
+  if (lastMusic) showSong(lastMusic);
+  const a = await post("/player/music", { normal: $("musicNormal").checked ? 1 : 0, off: musicOff ? 1 : 0, volume: Number($("musicVolume").value) });
+  if (a.ok) $("musicMsg").textContent = ""; else say("musicMsg", a.error);
+}
+$("musicPlay").onclick = () => { musicOff = musicOff ? 0 : 1; sendMusic(); };
+$("musicNormal").onchange = $("musicVolume").onchange = sendMusic;
+$("musicVolume").oninput = () => { musicTouched = Date.now(); musicVolumeShown(); };
+
+$("signinForm").onsubmit = async ev => {
+  ev.preventDefault();
+  const a = await post("/player/login", { room: $("room").value, name: $("name").value, password: $("password").value });
+  if (!a.ok) { say("signinMsg", a.error); return; }
+  me = { room: a.room, name: a.name };
+  $("signinMsg").textContent = "";
+  $("password").value = "";
+  duelKey = "";
+  show();
+  pagesMenu.refresh();
+  poll();
+};
+$("signout").onclick = async () => { await post("/player/logout", {}); me = null; show(); pagesMenu.refresh(); };
+
+// Where the others are from the player (server: their last tile outdoors, ox/oz): an arrow (north up, as on
+// the map: the game's z grows southwards) and how many tiles apart (the larger axis, as the leash counts).
+// The players their game shows (p.sees), and the Soul-Link teammate always, with the leash's most.
+const COMPASS_WORDS = ["nord", "nord-est", "est", "sud-est", "sud", "sud-ouest", "ouest", "nord-ouest"];
+function compass(room, p) {
+  const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const leash = (room.leash || {})[p.name];
+  const names = new Set([...(p.sees || []), ...(leash ? [leash.mate] : [])]);
+  const rows = [];
+  for (const q of room.players) {
+    if (!names.has(q.name) || typeof p.ox !== "number" || typeof q.ox !== "number") continue;
+    const dx = q.ox - p.ox, dz = q.oz - p.oz, apart = Math.max(Math.abs(dx), Math.abs(dz));
+    const angle = Math.atan2(dx, -dz) * 180 / Math.PI;
+    const word = apart ? COMPASS_WORDS[Math.round(((angle + 360) % 360) / 45) % 8] : "ici";
+    const arrow = el("span", { className: "arrow", textContent: apart ? "↑" : "•", title: word });
+    if (apart) arrow.style.transform = "rotate(" + angle.toFixed(0) + "deg)";
+    const mate = leash && leash.mate === q.name;
+    const limit = mate && leash.max ? " / " + leash.max + " au plus (Soul-Link)" : "";
+    const far = mate && leash.max && apart > leash.max * 0.8;
+    rows.push(el("li", {}, arrow, el("span", { textContent: q.name + (mate ? " (coéquipier)" : "") }),
+      el("span", { className: far ? "far" : "muted", textContent: apart + " case" + (apart > 1 ? "s" : "") + " · " + word + limit })));
+  }
+  $("compassCard").hidden = !rows.length;
+  $("compass").replaceChildren(...rows);
+}
+function facts(room, p, pair) {
+  const rules = room.rules || NO_RULES, list = [];
+  list.push(MODES[rules.mode] + " · " + rules.format);
+  if (typeof p.badges === "number") list.push(p.badges + " badge" + (p.badges > 1 ? "s" : "") + (pair ? " sur " + pair.badges : ""));
+  if (typeof p.progress === "number") list.push(p.progress + " % du jeu · " + p.bonus_chance + " % de chances de bonus à la roue");
+  if (typeof p.money === "number") list.push(p.money.toLocaleString("fr-FR") + " P$");
+  const mate = rules.format === "2v2" && [rules.teams.A, rules.teams.B].find(t => t.includes(p.name));
+  if (mate) list.push("Coéquipier : " + (mate.filter(n => n !== p.name)[0] || "personne"));
+  list.push(rules.visibility === "all" ? "Tu vois tout le monde" : mate ? "Tu ne vois que ton coéquipier" : "Tu ne vois pas les autres joueurs (sauf avec le bonus « Voit l'équipe adverse »)");
+  if (rules.mode.startsWith("nuzlocke")) list.push((p.dead || []).length + " mort(s)");
+  for (const [kind, secs] of Object.entries(p.vision || {})) list.push("Tu " + VISION[kind][1].replace("voit", "vois") + " (encore " + Math.ceil(secs / 60) + " min de jeu)");
+  if (p.shield) list.push("Bouclier prêt : ton prochain malus sera bloqué");
+  if (p.mirror) list.push("Miroir prêt : ton prochain malus sera renvoyé");
+  const { sides, place, arrived, side } = ranking(room);
+  // (Their place only while their game shows them every other side, as the relay's "sees" says
+  // (rules.sees): the others' progress is kept from them otherwise, so the place too. Once
+  // arrived, the game has announced it.)
+  const seesAll = room.players.every(o => side(o) === side(p) || (p.sees || []).includes(o.name));
+  const nth = (place(p) === 1 ? "1re" : place(p) + "e") + " sur " + sides;
+  if (sides > 1) list.push(arrived(p) !== Infinity ? "Arrivé, " + nth : seesAll ? "Place : " + nth : "Place : cachée tant que tu ne vois pas les autres joueurs");
+  $("facts").replaceChildren(...list.map(t => Object.assign(document.createElement("li"), { textContent: t })));
+}
+
+// The duel: theirs to start (whom), theirs set for the episode's end, theirs under way (the stake,
+// the Wi-Fi Club's level rule), or someone else's.
+function duelCard(room, p) {
+  if (!roomCan(room, "duels")) { $("duelCard").hidden = true; return; }  // (games without the Wi-Fi Club's duels)
+  const card = $("duelCard"), mine = (room.duels || []).find(d => d.by === p.name && !d.against && !d.rival), fight = fightingDuel(room);
+  // (A duel from the first badge: before it, no Pokémon Center's Wi-Fi Club yet. duels.py.)
+  const others = room.players.filter(o => o.name !== p.name && (o.badges || 0) >= 1);
+  const key = JSON.stringify([mine, fight, others.map(o => [o.name, o.badges]), room.duels]);
+  if (key === duelKey) return;
+  duelKey = key;
+  // (A duel set, its rival chosen already: the player's, for the episode's end, or one the race imposes
+  // on them, by or against: the Brothers' duel event.)
+  const imposed = (room.duels || []).find(d => !d.against && d.rival && (d.by === p.name || d.rival === p.name));
+  card.hidden = !mine && !fight && !imposed;
+  if (imposed && !fight) {
+    const other = imposed.by === p.name ? imposed.rival : imposed.by;
+    const when = imposed.later ? "il se lance tout seul à la pause de fin d'épisode" + (imposed.why ? ", après celui de ton coéquipier" : "") + " : la course ne s'arrête pas pour lui"
+      : "l'organisation le lance dès que le duel en cours est fini";
+    card.replaceChildren(Object.assign(document.createElement("h2"), { textContent: (imposed.why || "Duel") + " contre " + other + (imposed.later ? " à la fin de l'épisode" : "") }),
+      Object.assign(document.createElement("p"), { className: "muted", textContent: (imposed.why ? "Imposé par l'événement de l'épisode : " : "") + when + ". Au Club Wi-Fi (" + (room.family === "CPU" ? "au sous-sol" : "à l'étage") + " d'un Centre Pokémon), en « Single », règle « Level " + (imposed.level || 50) + " ». " + duelStake(imposed) }));
+  } else if (mine && !fight && !mine.rival) {
+    const best = o => Math.max(0, ...(o.party || []).filter(m => !m[5]).map(m => m[1]));
+    const buttons = others.map(o => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.append(o.name + " ", Object.assign(document.createElement("small"), {
+        textContent: "· " + (o.badges || 0) + " badge(s) · meilleur Pokémon niv. " + best(o) }));
+      b.onclick = async () => {
+        const a = await post("/player/duel", { against: o.name });
+        if (!a.ok) say("duelMsg", a.error); else poll();
+      };
+      return b;
+    });
+    card.replaceChildren(Object.assign(document.createElement("h2"), { textContent: "Tu as gagné un duel" }),
+      Object.assign(document.createElement("p"), { className: "muted", textContent: "Choisis qui tu défies. " + ((room.rules || NO_RULES).duel_pause ? "Le duel se joue à la pause de fin d'épisode : la course ne s'arrête pas pour lui. " : "") + "Le combat se fait au niveau 50 (règle « Level 50 » du Club Wi-Fi : tous les Pokémon passent au niveau 50). " + duelStake(mine) }),
+      Object.assign(document.createElement("div"), { className: "rivals" }), Object.assign(document.createElement("p"), { id: "duelMsg", className: "bad", role: "alert" }));
+    card.querySelector(".rivals").replaceChildren(...(buttons.length ? buttons : [Object.assign(document.createElement("p"), { className: "muted", textContent: "Aucun adversaire n'a encore de badge : un duel se fait à partir du premier." })]));
+  } else if (fight && (fight.by === p.name || fight.against === p.name)) {
+    const other = fight.by === p.name ? fight.against : fight.by;
+    card.replaceChildren(Object.assign(document.createElement("h2"), { textContent: "Ton duel contre " + other }),
+      Object.assign(document.createElement("p"), { className: "duel-line", textContent: duelText(fight) }),
+      Object.assign(document.createElement("p"), { textContent: "Retrouve " + other + " au Club Wi-Fi (" + (room.family === "CPU" ? "au sous-sol" : "à l'étage") + " d'un Centre Pokémon, réceptionniste « Wi-Fi Club »). Invitez-vous en « Single », avec la règle de niveau « Level " + (fight.level || 50) + " » : tous vos Pokémon passent au niveau " + (fight.level || 50) + " pour le combat, rien à déposer au PC. L'organisateur désigne le gagnant : " + (fight.stake || "") + "." }),
+      teams([p]));
+  } else if (fight) {
+    card.replaceChildren(Object.assign(document.createElement("h2"), { textContent: "Duel en cours" }),
+      Object.assign(document.createElement("p"), { className: "duel-line", textContent: duelText(fight) }),
+      Object.assign(document.createElement("p"), { className: "muted", textContent: (room.rules || NO_RULES).duel_pause ? "Ton jeu attend la fin du duel, chrono arrêté : la suite de la course vient après lui." : "La course continue pendant le duel." }));
+  }
+}
+
+// The strategy (the relay's: strategy.py), as this player plays it: their inventory, the Joker and
+// the swap while the wheels turn, the hot potato, their chests, their revenge, the auction, their
+// secret mission, the bets and the bounties; and a spied rival's card. Built again only when what
+// can be clicked changes (the seconds left are written in place), so a field being typed in stays.
+let playKey = "";
+// (The bingo, strategy.py's grid: each cell's objective, and how far the player and their 2v2
+// teammate are on it, "SACHA 1/2" each; each of them makes a line, any one.)
+function bingoGrid(mission, me, el) {
+  const hidden = text => { const s = el("span", { textContent: text }); s.setAttribute("aria-hidden", "true"); return s; };
+  const count = (name, have, n) => el("span", { className: "count" + (have >= n ? " ok" : "") }, (name ? name + " " : "") + have,
+    hidden("/"), el("span", { className: "sr", textContent: " sur " }), String(n),
+    ...(have >= n ? [hidden(" ✓"), el("span", { className: "sr", textContent: ", fait" })] : []));
+  const cell = c => {
+    const mine = c.have >= c.n, both = mine && (c.mate === null || c.mate >= c.n);
+    const td = el("td", { className: both ? "done" : mine || c.mate >= c.n ? "half" : "" }, c.text);
+    if (c.detail) td.append(el("small", { textContent: c.detail }));
+    td.append(el("div", { className: "counts" }, count(mission.mate ? me : "", c.have, c.n), ...(mission.mate ? [count(mission.mate, c.mate, c.n)] : [])));
+    return td;
+  };
+  return el("table", { className: "bingo" }, el("caption", { className: "sr", textContent: "Ton bingo : 4 lignes de 4 cases" }),
+    el("tbody", {}, ...[0, 4, 8, 12].map(i => el("tr", {}, ...mission.cells.slice(i, i + 4).map(cell)))));
+}
+function playCard(room, p) {
+  const plays = room.plays, rules = room.rules || NO_RULES;
+  $("playCard").hidden = $("bingoCard").hidden = !plays;
+  if (!plays) return;
+  const mate = rules.format === "2v2" ? [rules.teams.A, rules.teams.B].find(t => t.includes(p.name)) || [] : [];
+  const rivals = room.players.filter(o => o.name !== p.name && !mate.includes(o.name));
+  const items = plays.inventory[p.name] || [], has = kind => items.find(it => it.kind === kind);
+  const potato = plays.potato, revenge = plays.revenge && plays.revenge.by === p.name ? plays.revenge : null;
+  const auction = plays.auction, mission = plays.missions[p.name], bet = plays.bets[p.name], bounty = plays.bounties[p.name];
+  const legend = (plays.legends || {})[p.name], stones = (plays.stones || {})[p.name], eggs = (plays.eggs || {})[p.name] || [];
+  const turning = plays.turning.includes(p.name), others = plays.turning.filter(n => n !== p.name && rivals.some(o => o.name === n));
+  const seconds = { potato: potato && potato.left, chests: plays.chests[p.name], revenge: revenge && revenge.left, auction: auction && auction.left };
+  for (const [id, left] of Object.entries(seconds)) if ($(id + "Left") && typeof left === "number") $(id + "Left").textContent = left + " s";
+  if ($("auctionTop") && auction) $("auctionTop").textContent = auction.top ? auction.top.toLocaleString("fr-FR") + " P$ (" + auction.leader + ")" : "aucune";
+  spyCard(room, plays.spies[p.name]);
+  const key = JSON.stringify([items, potato && potato.holder, p.name in plays.chests, revenge && revenge.options, auction && auction.prize, auction && auction.on, mission, legend, stones, eggs,
+    plays.bets, bounty, turning, plays.malus.includes(p.name), others, rivals.map(o => o.name), rules.bets, plays.bets_open, (plays.second || {})[p.name], (plays.tms || {})[p.name]]);
+  if (key === playKey) return;
+  playKey = key;
+  const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  const button = (text, body, main) => el("button", { type: "button", className: main ? "main" : "", textContent: text,
+    onclick: async () => { const b = body(); if (!b) return; const a = await post("/player/play", b); if (!a.ok) say("playMsg", a.error); else { $("playMsg").textContent = ""; playKey = ""; poll(); } } });
+  const pick = names => { const s = el("select"); for (const n of names) s.append(el("option", { value: n, textContent: n })); s.setAttribute("aria-label", "Joueur"); return s; };
+  const money = () => { const i = el("input", { type: "number", min: 100, max: 20000, step: 100, value: 500 }); i.setAttribute("aria-label", "Montant en P$"); return i; };
+  const block = (title, ...kids) => el("div", { className: "play" }, el("h3", { textContent: title }), ...kids);
+  const parts = [];
+  if (potato && potato.holder === p.name) {
+    const hot = block("Tu as la patate chaude", el("p", { className: "muted" }, "Passe-la à un adversaire avant qu'elle explose : ", el("b", { id: "potatoLeft", textContent: potato.left + " s" }), "."),
+      el("div", { className: "row" }, ...rivals.map(o => button("Passer à " + o.name, () => ({ action: "pass", target: o.name }), true))));
+    hot.classList.add("hot");
+    parts.push(hot);
+  } else if (potato) parts.push(block("Patate chaude", el("p", { className: "muted" }, potato.holder + " la tient (", el("span", { id: "potatoLeft", textContent: potato.left + " s" }), ")")));
+  if (turning && plays.malus.includes(p.name) && has("joker"))
+    parts.push(block("🃏 Ta roue va tomber sur un malus", el("div", { className: "row" }, button("Jouer le Joker : elle tourne à nouveau", () => ({ action: "joker" }), true))));
+  if (turning && has("swap") && others.length) {
+    const s = pick(others);
+    parts.push(block("Échange de roue", el("p", { className: "muted", textContent: "Prends le résultat d'un adversaire dont la roue tourne, il prend le tien." }),
+      el("div", { className: "row" }, s, button("Échanger", () => ({ action: "swap", target: s.value }), true))));
+  }
+  if (p.name in plays.chests)
+    parts.push(block("Tes 3 coffres", el("p", { className: "muted" }, "Un gros bonus (doublé), un petit bonus et un malus, mélangés. Encore ", el("span", { id: "chestsLeft", textContent: plays.chests[p.name] + " s" }), " pour choisir."),
+      el("div", { className: "row" }, ...[0, 1, 2].map(i => button("Coffre " + (i + 1), () => ({ action: "chest", pick: i }), true)))));
+  if (revenge)
+    parts.push(block((revenge.why === "duel" ? "Duel gagné contre " : "Vengeance sur ") + revenge.target, el("p", { className: "muted" },
+        revenge.why === "duel" ? "Tu as battu " + revenge.target + " en duel et il n'avait aucun bonus gardé : choisis son malus. Encore " : "Tu es le moins avancé : choisis le malus du premier. Encore ",
+        el("span", { id: "revengeLeft", textContent: revenge.left + " s" }), "."),
+      el("div", { className: "row" }, ...revenge.options.map((label, i) => button(label, () => ({ action: "revenge", pick: i }), true)))));
+  if (auction) {
+    const amount = money();
+    parts.push(block("Enchère : " + auction.prize, el("p", { className: "muted" }, "Meilleure mise : ", el("b", { id: "auctionTop", textContent: auction.top ? auction.top.toLocaleString("fr-FR") + " P$ (" + auction.leader + ")" : "aucune" }),
+      auction.on ? " · encore " : " · elle commence au début de l'épisode suivant, pour ", el("span", { id: "auctionLeft", textContent: auction.left + " s" }),
+      " de course. Une mise dans les 15 dernières secondes remet le chrono à 15 s. Le plus offrant paie avec l'argent de son jeu."),
+      auction.on ? el("div", { className: "row" }, amount, button("Miser", () => ({ action: "bid", amount: Number(amount.value) }), true)) : ""));
+  }
+  // (The streak: missions done in a row, one an episode; a better prize each time, strategy.py.)
+  const streak = mission && mission.streak || 0;
+  const next = streak + 1;  // (done: the next mission's; not yet: this one's)
+  const legendAt = rules.legend_streak ?? 4;  // (the mutator's: 0, no legend)
+  const NEXT = n => legendAt && n >= legendAt ? "un œuf légendaire (le légendaire au choix parmi trois)" : n >= 4 ? "un bonus de deux paliers au-dessus, doublé" : n === 3 ? "un bonus de deux paliers au-dessus" : n === 2 ? "un bonus d'un palier au-dessus" : "un bonus";
+  // (The streak's end: a legend of three, in a legendary egg (eggs.py); in a Soul-Link it waits for the teammate's.)
+  if (legend)
+    parts.push(block("Choisis ton légendaire", el("p", { className: "muted", textContent: "Celui que tu choisis arrive dans un œuf légendaire : il éclot après 2 500 pas, au niveau de ton meilleur Pokémon à l'éclosion." +
+      (rules.mode === "nuzlocke_soullink" ? " En Soul-Link, il est utilisable dès que ton coéquipier a aussi le sien (lié à lui) ; avant, il reste K.O." : "") }),
+      el("div", { className: "row" }, ...legend.options.map((o, i) => button(o.name, () => ({ action: "legend", pick: i }), true)))));
+  // (A badge's Mega Stone, Noir 2+ only: one of three, for the party's Pokemon alive that can Mega Evolve first; megas.py.)
+  if (stones)
+    parts.push(block("Choisis ta Méga-Gemme", el("p", { className: "muted", textContent: "Le cadeau de ton badge : elle arrive dans ton sac, poche Objets. Les gemmes proposées vont d'abord aux Pokémon en vie de ton équipe qui peuvent méga-évoluer et dont tu n'as pas encore la gemme." }),
+      el("div", { className: "row" }, ...stones.map((o, i) => button(o.name, () => ({ action: "stone", pick: i }), true)))));
+  // (The eggs: hatched by walking while an episode runs, at the best Pokemon's level then: eggs.py.)
+  if (eggs.length)
+    parts.push(block("Tes œufs", el("p", { className: "muted", textContent: "Ils éclosent en marchant pendant les épisodes, au niveau de ton meilleur Pokémon." +
+      (rules.mode === "nuzlocke_soullink" ? " En Soul-Link, chacun est lié au Pokémon de l'œuf de ton coéquipier : il reste K.O. jusqu'à ce que le sien éclose aussi." : "") }),
+      ...eggs.map(e => el("div", { className: "row" }, el("span", { textContent: "Œuf " + e.rarity + (e.species ? " (" + e.species + ")" : "") }),
+        el("progress", { max: e.total, value: e.total - e.left }), el("small", { className: "muted", textContent: e.left ? "encore " + e.left.toLocaleString("fr-FR") + " pas" : "prêt à éclore" })))));
+  // (The mission, a bingo: a card of its own, under the map on a computer: player.html's CSS.)
+  $("bingoCard").hidden = !mission;
+  if (mission) $("bingoCard").replaceChildren(el("h2", { textContent: mission.cells ? "Ton bingo" : "Ta mission secrète" }),
+    el("p", { className: "muted", style: "margin:0", textContent: mission.text + (mission.done
+    ? " · réussie : bonus gagné" + (streak > 1 ? " (série de " + streak + ")" : "") + ". Réussis la prochaine pour " + NEXT(next) + "."
+    : " · réussie avant la fin de l'épisode, elle te donne " + NEXT(next) + (streak ? " (série en cours : " + streak + ")" : "") + ". Ratée, la série repart de zéro.") }),
+    ...(mission.cells ? [bingoGrid(mission, p.name, el)] : []));
+  if (items.length) {
+    parts.push(block("Ton inventaire", ...items.map(it => {
+      const row = el("div", { className: "row" }, el("span", { textContent: it.label }));
+      if (it.kind === "sabotage" || it.kind === "spy") { const s = pick(rivals.map(o => o.name)); row.append(s, button(it.kind === "spy" ? "Espionner" : "Saboter", () => ({ action: "use", item: it.id, target: s.value }))); }
+      else if (it.kind === "joker") row.append(el("small", { className: "muted", textContent: "· se joue ici, pendant les 13 s où ta roue de fin d'épisode tourne vers un malus : un bouton apparaît alors en haut de cette carte" }));
+      else if (it.kind === "swap") row.append(el("small", { className: "muted", textContent: "· se joue pendant que les roues tournent" }));
+      else if (it.kind === "second") return secondRow(row, it, (plays.second || {})[p.name], rules, el, button);
+      else if (it.kind === "tm") {
+        // (Its game's TMs, the strongest first: tms.py. Never an HM.)
+        const list = (plays.tms || {})[p.name];
+        if (!list) { row.append(el("small", { className: "muted", textContent: "· ton jeu n'a pas encore envoyé ses CT (lance-le et sors dehors)" })); return row; }
+        const s = el("select");
+        for (const o of list) s.append(el("option", { value: o.tm, textContent: o.name + " — " + (o.power ? "puissance " + o.power : "statut") + " · " + o.type + " · " + o.cat + " (CT" + String(o.tm).padStart(2, "0") + ")" }));
+        s.setAttribute("aria-label", "CT");
+        row.append(s, button("Prendre cette CT", () => ({ action: "use", item: it.id, tm: Number(s.value) })));
+      }
+      else row.append(button("Utiliser", () => ({ action: "use", item: it.id })));
+      return row;
+    })));
+  }
+  // (Not with two sides only, 2v2 or two players: the next badge is one side's or the other's.)
+  if (rules.bets !== false && roomCan(room, "bets") && plays.bets_open !== false) {
+    const pot = Object.values(plays.bets).reduce((s, b) => s + b.amount, 0);
+    const betList = el("ul", {}, ...Object.entries(plays.bets).map(([n, b]) => el("li", { textContent: n + " → " + b.on + " : " + b.amount.toLocaleString("fr-FR") + " P$" })));
+    const betRow = el("div", { className: "row" });
+    if (!bet) { const s = pick(room.players.map(o => o.name)), amount = money(); betRow.append("Sur", s, amount, button("Parier", () => ({ action: "bet", on: s.value, amount: Number(amount.value) }))); }
+    parts.push(block("Pari sur le prochain badge", el("p", { className: "muted", textContent: "Cagnotte : " + pot.toLocaleString("fr-FR") + " P$, partagée entre ceux qui ont parié sur le prochain à gagner un badge (au prorata des mises)." }),
+      ...(pot ? [betList] : []), betRow));
+    const bountyRow = el("div", { className: "row" });
+    if (bounty) bountyRow.append(el("span", { textContent: "Ta prime : " + bounty.amount.toLocaleString("fr-FR") + " P$ sur " + bounty.target + " (le double s'il prend un malus ou perd un duel avant la fin de l'épisode)" }));
+    else if (rivals.length) { const s = pick(rivals.map(o => o.name)), amount = money(); bountyRow.append("Sur", s, amount, button("Mettre une prime", () => ({ action: "bounty", target: s.value, amount: Number(amount.value) }))); }
+    parts.push(block("Prime", el("p", { className: "muted", textContent: "Mise sur un adversaire : s'il prend un malus ou perd un duel avant la fin de l'épisode, tu touches le double ; sinon tu perds ta mise. Un malus qui vient de toi (ou de ton coéquipier : Sabotage, Vengeance, Patate chaude, malus pour les rivaux) ne compte pas pour ta prime." }), bountyRow));
+  }
+  $("plays").replaceChildren(...(parts.length ? parts : [el("p", { className: "muted", textContent: "Rien à jouer pour l'instant : la roue et les cases surprises remplissent ton inventaire." })]));
+}
+
+// A spied rival's card (the Espion, for an episode): their team, money, badges, story and place.
+// The Deuxième chance (strategy.py, _second_chance): what it would undo in the zone the player is in,
+// their catch there or their shiny, said before it is used, and asked again when a Pokemon dies of it.
+function secondRow(row, it, v, rules, el, button) {
+  const box = el("div", {}, row);
+  const line = text => box.append(el("p", { className: "muted", textContent: text }));
+  if (!v) { line("Ton jeu ne dit pas encore où tu es."); return box; }
+  if (!v.normal && !v.shiny) { line("Ici (" + v.zone + ") : rien à refaire, ta 1re rencontre de cette zone est encore à faire."); return box; }
+  const tell = (o, what) => o.fate === "dies" ? what + " : " + o.name + ". Il mourra pour de bon." :
+    o.fate === "dead" ? what + " : " + o.name + ", déjà mort : rien de plus ne meurt." : what + " : raté" + (what.startsWith("Ta ") ? "e" : "") + ", rien ne meurt." +
+    (o.back ? " " + o.back + ", mort de ce raté, revient : K.O. jusqu'à ta nouvelle capture, mort à nouveau si tu la rates." : "") +
+    (o.reopen ? " La zone se rouvre aussi pour " + o.reopen + " : sa 1re rencontre ici, refusée par ton raté, est à refaire." : "");
+  const use = (o, shiny, text) => button(text, () => o.fate !== "dies" ||
+    confirm(o.name + " (" + v.zone + ") mourra pour de bon. Utiliser la Deuxième chance ?") ? { action: "use", item: it.id, shiny } : null, true);
+  const buttons = el("div", { className: "row" });
+  if (v.normal) { line(tell(v.normal, "Ta capture à " + v.zone)); buttons.append(use(v.normal, false, "Refaire ma capture ici")); }
+  if (v.shiny) { line(tell(v.shiny, "Ton chromatique à " + v.zone)); buttons.append(use(v.shiny, true, "Refaire mon chromatique ici")); }
+  line("Pas sur une rencontre en cours : utilisée pendant un combat sauvage, ce Pokémon-là ne peut pas être capturé. Ta nouvelle capture sera ta prochaine rencontre ici.");
+  if (rules.mode === "nuzlocke_soullink") line("Soul-Link : le Pokémon lié de ton coéquipier reste en vie et se lie à ta nouvelle capture. Si tu la rates, il meurt. Garde une place dans ton équipe : une capture partie au PC le laisse K.O. jusqu'à ce que tu l'en sortes.");
+  box.append(buttons);
+  return box;
+}
+
+function spyCard(room, spy) {
+  const target = spy && room.players.find(o => o.name === spy.target);
+  if (!target) { $("spyCard").replaceChildren(); return; }
+  const facts = [(target.badges || 0) + " badge(s)", typeof target.money === "number" ? target.money.toLocaleString("fr-FR") + " P$" : null,
+    typeof target.progress === "number" ? target.progress + " % du jeu" : null, placeName(target)].filter(Boolean).join(" · ");
+  const card = Object.assign(document.createElement("div"), { className: "play" });
+  card.append(Object.assign(document.createElement("h3"), { textContent: "Espion : " + target.name + " (encore " + Math.max(1, Math.ceil(spy.left / 60)) + " min de jeu)" }),
+    Object.assign(document.createElement("p"), { className: "muted", textContent: facts }), teams([target]));
+  $("spyCard").replaceChildren(card);
+}
+
+// The wheel as it is for this player, to read only: each slot (the bonuses first) with their own
+// chance (the relay's odds for them: their slots of the moment, leant by their gap in the story),
+// its prize at their tier, and its details (wheel.js, slotDetails). Built again only when it
+// changes, so an open popover stays on its row.
+let wheelKey = "";
+function wheelCard(wheel, p) {
+  $("wheelCard").hidden = !wheel || !p.odds;
+  if (!wheel || !p.odds) return;
+  const tier = wheelTier(p.badges, wheel.tiers);
+  const key = JSON.stringify([p.odds, tier, wheel.labels[tier], p.cant]);
+  if (key === wheelKey) return;
+  wheelKey = key;
+  const total = p.odds.reduce((s, w) => s + w, 0);
+  // (Not the slots their game can never do: p.cant, server.py's _never.)
+  const order = wheel.bonus.map((_, i) => i).filter(i => !(p.cant || []).includes((wheel.kinds || [])[i]))
+    .sort((a, b) => wheel.bonus[b] - wheel.bonus[a]);
+  $("oddsRows").replaceChildren(...order.map(i => {
+    const tr = document.createElement("tr");
+    if (!p.odds[i]) tr.className = "off";
+    const label = wheel.labels[tier][i];
+    const info = Object.assign(document.createElement("button"), { type: "button", className: "info", textContent: "i", title: "Ce que fait cette case" });
+    info.setAttribute("aria-label", "Ce que fait « " + label + " »");
+    info.onclick = () => slotDetails(tr, wheel, i, p.odds, tier, p.odds[i] ? "pour toi maintenant, avec ton avance ou ton retard" : "pas pour toi maintenant");
+    const name = document.createElement("td");
+    name.append(info, label, Object.assign(document.createElement("small"), { className: "muted", style: "display:block", textContent: wheel.info[i] }));
+    tr.append(Object.assign(document.createElement("td"), { className: wheel.bonus[i] ? "bonus" : "malus", textContent: wheel.bonus[i] ? "Bonus" : "Malus" }), name,
+      Object.assign(document.createElement("td"), { className: "pct", textContent: p.odds[i] ? (p.odds[i] / total * 100).toFixed(1).replace(".", ",") + " %" : "—" }));
+    return tr;
+  }));
+}
+
+// The Soul-Link's pairs of the player's team (the relay's: rules.py, Tracker.pairs), theirs on
+// the left: linked, waiting for the teammate's catch, or dead for good (Nuzlocke Soul-Link).
+// Mon équipe in a 2v2 Soul-Link: each of the player's Pokemon on a line with the teammate's linked
+// one (the relay's pairs, found by personality), then the teammate's others; one in a box or not
+// caught yet by its name only. null outside a Soul-Link.
+function soulTeam(room, p) {
+  const rules = room.rules || NO_RULES;
+  const team = ["A", "B"].find(t => rules.teams[t].includes(p.name));
+  const pairs = team && room.links && room.links[team];
+  if (!pairs) return null;
+  const mateName = rules.teams[team].find(n => n !== p.name);
+  const mate = room.players.find(q => q.name === mateName);
+  const mineFirst = rules.teams[team][0] === p.name;
+  const ends = pairs.map(pair => mineFirst ? [pair.a, pair.b] : [pair.b, pair.a]);
+  const slotOf = (q, m) => q && m && (q.party || []).find(slot => slot[6] === m.pid);
+  const named = (text, split) => Object.assign(document.createElement("div"), { className: "mon named" + (split ? " split" : ""), textContent: text });
+  // (A pair split between a party and a box for a minute, its two players told: the relay's, Hub._unpaired.)
+  const split = (who, slot) => (room.unpaired || []).some(u => u.player === who && u.pid === slot[6]);
+  const who = name => Object.assign(document.createElement("span"), { className: "team-who", textContent: name });
+  const grid = Object.assign(document.createElement("div"), { className: "pairs" });
+  grid.append(who(p.name), document.createElement("span"), who(mateName || "Coéquipier : personne"));
+  const line = (left, [mine, theirs], right) => {
+    const tie = Object.assign(document.createElement("span"), { className: "tie" });
+    const dead = (mine && mine.dead) || (theirs && theirs.dead);
+    if (mine && theirs) tie.append(icon(dead ? "skull" : "link", dead ? "Morts tous les deux" : "Liés")); else tie.textContent = "…";
+    grid.append(left, tie, right);
+  };
+  const shown = new Set();
+  for (const slot of p.party || []) {
+    const pair = ends.find(([m]) => m && m.pid === slot[6]) || [null, null];
+    const there = slotOf(mate, pair[1]);
+    if (there) shown.add(there[6]);
+    const boxed = !there && pair[0] && pair[1] && split(p.name, slot);
+    line(monCard(slot, p), pair, there ? monCard(there, mate) : named(slot[5] ? "—" : !pair[1] ? "pas encore attrapé" : pair[1].name + " · dans sa boîte" +
+      (boxed ? " : " + mateName + " doit le prendre dans son équipe, ou range ton " + pair[0].name : ""), boxed));
+  }
+  for (const slot of (mate && mate.party) || []) {
+    if (shown.has(slot[6])) continue;
+    const pair = ends.find(([, t]) => t && t.pid === slot[6]) || [null, null];
+    const boxed = pair[0] && pair[1] && split(mateName, slot);
+    line(named(slot[5] ? "—" : !pair[0] ? "pas encore lié" : pair[0].name + " · dans ta boîte" +
+      (boxed ? " : prends-le dans ton équipe, ou " + mateName + " range son " + pair[1].name : ""), boxed), pair, monCard(slot, mate));
+  }
+  return grid;
+}
+
+function linksCard(room, p) {
+  const rules = room.rules || NO_RULES;
+  const team = ["A", "B"].find(t => rules.teams[t].includes(p.name));
+  const pairs = team && room.links && room.links[team];
+  $("linksCard").hidden = !pairs;
+  if (!pairs) return;
+  const mate = rules.teams[team].find(n => n !== p.name) || "ton coéquipier";
+  const mineFirst = rules.teams[team][0] === p.name;
+  const side = m => {
+    const cell = Object.assign(document.createElement("td"), { className: "link-mon" + (m && m.dead ? " dead" : "") });
+    cell.textContent = !m ? "pas encore attrapé" : m.name + (m.dead ? " · mort" : "");
+    if (!m) cell.classList.add("muted");
+    return cell;
+  };
+  const table = document.createElement("table");
+  table.className = "links";
+  const head = table.insertRow();
+  for (const t of ["Mon Pokémon", "", "Celui de " + mate, "Lieu"]) head.appendChild(Object.assign(document.createElement("th"), { textContent: t }));
+  for (const pair of pairs) {
+    const [mine, theirs] = mineFirst ? [pair.a, pair.b] : [pair.b, pair.a];
+    const row = table.insertRow();
+    const dead = (mine && mine.dead) || (theirs && theirs.dead);
+    const tie = Object.assign(document.createElement("td"), { className: "muted" });
+    if (mine && theirs) tie.append(icon(dead ? "skull" : "link", dead ? "Morts tous les deux" : "Liés")); else tie.textContent = "…";
+    row.append(side(mine), tie,
+      side(theirs), Object.assign(document.createElement("td"), { className: "muted", textContent: pair.zone || "—" }));
+  }
+  $("links").replaceChildren(pairs.length ? table : Object.assign(document.createElement("p"), { className: "muted", textContent: "Aucun Pokémon attrapé pour l'instant." }));
+}
+
+function render(data) {
+  let room = me && data.rooms.find(r => r.code === me.room);
+  let p = room && room.players.find(x => x.name === me.name);
+  // (A game's view without the player's own game of it: its preview, the page as it is with that game.)
+  if ((!room || !p) && data.preview && data.rooms.includes(data.preview)) [room, p] = [data.preview, data.preview.players[0]];
+  if (!room || !p) {
+    $("status").textContent = me ? "Ton jeu n'est pas connecté à la salle " + me.room + " : lance-le, il apparaîtra ici." : "Connecte-toi pour voir ta partie.";
+    return;
+  }
+  $("status").textContent = room.preview ? "Aperçu : rien de ce que tu fais ici n'est envoyé." : "En direct · actualisé chaque seconde";
+  $("hello").textContent = room.preview ? "Aperçu · " + ((pairOf(data, room) || {}).name || "") : "Salut " + me.name + " · salle " + me.room;
+  // (Its duels and plays shown, not played: they would act on the player's own room.)
+  $("duelCard").inert = $("playCard").inert = !!room.preview;
+  $("clock").textContent = room.race ? raceText(room.race) : "—";
+  $("clockBar").replaceChildren(...(room.race ? [timeBar(room.race)] : []));
+  const organiser = !!(pagesMenu.who && pagesMenu.who.organiser) && !room.preview && !!room.race;
+  $("raceControls").hidden = !organiser;
+  if (organiser) {
+    const buttons = raceButtons(room.race);  // (the same as /admin's: race.js)
+    $("raceStart").textContent = buttons.start;
+    $("raceStart").disabled = buttons.startOff;
+    $("racePause").disabled = buttons.pauseOff;
+    $("raceBug").disabled = buttons.bugOff;
+  }
+  $("winner").textContent = finishText(room, pairOf(data, room));
+  $("winner").hidden = !$("winner").textContent;
+  eventExplained($("eventNow"), room);  // (the episode's random events, each with what it does: race.js)
+  facts(room, p, pairOf(data, room));
+  compass(room, p);
+  duelCard(room, p);
+  playCard(room, p);
+  wheelCard(roomWheel(data, room), p);
+  const soul = soulTeam(room, p);
+  if (soul) $("team").replaceChildren(soul);
+  else if (p.party && p.party.length) $("team").replaceChildren(teams([p]));
+  linksCard(room, p);
+  $("map").closest("section").hidden = !roomCan(room, "map");
+  // (Only the players their game shows: the mutator's "who sees whom" and the wheel's vision.)
+  const shown = room.players.filter(q => q === p || p.sees.includes(q.name));
+  const canvas = $("map"), official = (data.official || {})[room.family];
+  canvas.fit = ONE_SCREEN.matches ? $("mapBox") : null;
+  // (Drawn again by its zoom too: map.js, makeZoomable.)
+  canvas.redraw = () => drawMap(canvas, { ...room, events: [], players: shown }, official);
+  if (roomCan(room, "map")) canvas.redraw();
+  // (Their journal, kept by the relay for the whole race: their lines, those about every player too, and in a
+  // Soul-Link their teammate's, marked as theirs: a line about both is the player's own.)
+  const own = (room.history || {})[p.name] || [], seen = new Set(own.map(e => e.at + e.text));
+  const ally = Object.entries(room.history || {}).filter(([n]) => n !== p.name)
+    .flatMap(([n, lines]) => lines.filter(e => !seen.has(e.at + e.text)).map(e => ({ ...e, mate: n })));
+  const mine = [...own, ...ally].sort((a, b) => a.at - b.at);
+  const lines = journalShown(mine, $("logKind").value);  // (race.js: all, or the wheel's and the events')
+  const key = $("logKind").value + "\n" + lines.map(e => e.at + e.text).join("\n");
+  if ($("log").dataset.key !== key) {  // (unchanged: rebuilding every second would lose the scroll and a selection)
+    $("log").dataset.key = key;
+    $("log").replaceChildren(lines.length ? logList(lines) : "Rien pour l'instant.");
+  }
+  tabNews();
+}
+
+async function poll() {
+  clearTimeout(poll.timer);
+  if (me || VIEW) {
+    try {
+      const data = await getState();  // (race.js: in a game's view, its rooms or its preview)
+      await loadMaps(mapsFile(data, data.rooms.find(r => me && r.code === me.room) || data.rooms[0]));  // (the room's pair's maps' names)
+      render(data);
+      if (me) showMusic((await (await fetch("/player/me", { cache: "no-store" })).json()).music);
+    } catch (e) {
+      $("status").textContent = "Serveur injoignable, nouvel essai…";
+    }
+  }
+  if (!me) {
+    if (!VIEW) $("status").textContent = "Connecte-toi pour voir ta partie.";
+    fillNames();
+  }
+  poll.timer = setTimeout(poll, 1000);
+}
+
+// The names to sign in with: the players whose game is in the room typed (so no typing mistake,
+// and nothing a browser could fill in instead).
+async function fillNames() {
+  try {
+    const [data, who] = await Promise.all([fetch("/state", { cache: "no-store" }).then(r => r.json()),
+                                           fetch("/player/me", { cache: "no-store" }).then(r => r.json())]);
+    const code = $("room").value.trim().toUpperCase(), room = data.rooms.find(r => r.code === code);
+    // (A game connected from this device: its name only, the relay refusing the others: server.py's _here.)
+    const mine = (who.here || []).filter(([r]) => r === code).map(([, n]) => n);
+    const names = room ? room.players.map(p => p.name).filter(n => !mine.length || mine.includes(n)) : [];
+    const pick = $("name"), chosen = pick.value;
+    if (JSON.stringify(names) === pick.dataset.names || document.activeElement === pick) return;
+    pick.dataset.names = JSON.stringify(names);
+    pick.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: names.length ? "— choisis ton nom —" : "— lance ton jeu —" }),
+      ...names.map(n => Object.assign(document.createElement("option"), { value: n, textContent: n, selected: n === chosen })));
+  } catch (e) {}
+}
+$("room").addEventListener("input", fillNames);
+
+Promise.all([loadMaps(), speciesLoaded, fetch("/player/me").then(r => r.json()).then(a => { if (a.room) me = { room: a.room, name: a.name }; }).catch(() => {})])
+  .then(() => { show(); poll(); });
+</script>
+</body>
+</html>

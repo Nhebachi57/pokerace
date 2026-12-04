@@ -33,6 +33,10 @@ struct WideState
     const u32* Front = nullptr;
     int FrontW = 0, FrontH = 0;
     u64 FrontSerial = 0;      // changes whenever Front does
+    // Front's depth, the same size, when the graphics chip drew it and the frontend asked for it
+    // (WideGpuDepthWanted, GPU3D_WideGpu.h); FrontDepthW: 1/W, nearer larger, else Z / 2^24.
+    const float* FrontDepth = nullptr;
+    bool FrontDepthW = false;
 };
 extern WideState Wide;
 

@@ -1,0 +1,283 @@
+diff --git a/frontend/mp_wifi.cpp b/frontend/mp_wifi.cpp
+index c1837a1..053354a 100644
+--- a/frontend/mp_wifi.cpp
++++ b/frontend/mp_wifi.cpp
+@@ -9,9 +9,14 @@
+ 
+ #include "mp_wifi.h"
+ 
++#include <algorithm>
+ #include <cctype>
++#include <chrono>
+ #include <cstdint>
+ #include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <deque>
+ #include <fstream>
+ #include <memory>
+ #include <random>
+@@ -23,6 +28,13 @@
+ #ifdef SSR_WIFI
+ #include "Net.h"
+ #include "Net_Slirp.h"
++#ifndef _WIN32
++#include <arpa/inet.h>
++#include <fcntl.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#include <unistd.h>
++#endif
+ #endif
+ 
+ namespace
+@@ -75,6 +87,206 @@ std::vector<uint8_t> ReadAll(const std::string& path)
+ #ifdef SSR_WIFI
+ melonDS::Net Network;
+ bool Started = false;
++
++// Tests only, by environment variables (nothing changes without them): two consoles on one PC, and
++// a player far away. Every console of melonDS's network is 10.64.0.16 (Net_Slirp.cpp), so two on
++// one PC never reach each other: HeartGold / SoulSilver's Club duels need this (6 November 2026).
++// SSR_WIFI_HOST=<n>: this console is 10.64.0.<n> (its firmware's connection 1, set by hand).
++// SSR_WIFI_BRIDGE=<port>:<other's port>: what it sends to another console of that network goes to
++// the other program through 127.0.0.1 (UDP), and the ARP asking for one is answered here.
++// SSR_WIFI_LAG=<ms>: everything it sends and receives waits that long (across the world: 132 each way).
++// SSR_WIFI_LAG_PEER / SSR_WIFI_LAG_SERVER=<ms>: only what goes to or comes from the other console / the rest.
++// SSR_WIFI_TRACE=<n>: the first n UDP frames (and TCP data to the GameSpy servers) with their times.
++struct TestFrame
++{
++    double due;
++    std::vector<uint8_t> data;
++};
++struct Lane
++{
++    double lag = 0;
++    std::deque<TestFrame> out, in;
++};
++Lane PeerLane, ServerLane;
++bool TestOn = false;
++int TraceLeft = 0;
++#ifdef _WIN32
++SOCKET Bridge = INVALID_SOCKET;
++#else
++int Bridge = -1;
++#endif
++bool BridgeOpen = false;
++sockaddr_in BridgePeer {};
++uint8_t DsMac[6] {};
++const uint8_t OtherMac[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 }; // (the other console, as this one sees it)
++int TestDestinations = 0;
++
++int OwnHost()
++{
++    const char* h = getenv("SSR_WIFI_HOST");
++    const int n = h ? atoi(h) : 0;
++    return n > 2 && n < 255 ? n : 0x10; // (0x10: Net_Slirp's DHCP address)
++}
++
++double TestNowMs()
++{
++    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++// Another console of the network: not its gateway (.1), DNS (.2), this console or a broadcast.
++bool OtherConsole(const uint8_t* ip)
++{
++    return ip[0] == 10 && ip[1] == 64 && ip[2] == 0 && ip[3] > 2 && ip[3] < 255 && ip[3] != OwnHost();
++}
++
++void TestSend(const uint8_t* f, int len)
++{
++    if (len < 14) return;
++    memcpy(DsMac, f + 6, 6);
++    const int type = f[12] << 8 | f[13];
++    if (type == 0x0800 && len >= 38 && TestDestinations < 60 && (f[23] == 17 || (f[23] == 6 && len >= 48 && f[47] == 0x02)))
++    {
++        // (Where the game's UDP and new TCP connections go: the Wi-Fi Club's link to the other console among them.)
++        static std::vector<uint64_t> seen;
++        const uint64_t key = (uint64_t)f[30] << 40 | (uint64_t)f[31] << 32 | (uint64_t)f[32] << 24 | (uint64_t)f[33] << 16 |
++                             (uint64_t)f[36] << 8 | f[37];
++        if (std::find(seen.begin(), seen.end(), key) == seen.end())
++        {
++            seen.push_back(key);
++            TestDestinations++;
++            fprintf(stderr, "[wifi] TEST: %s from %u.%u.%u.%u to %u.%u.%u.%u:%u\n", f[23] == 6 ? "TCP" : "UDP", f[26], f[27],
++                f[28], f[29], f[30], f[31], f[32], f[33], f[36] << 8 | f[37]);
++        }
++    }
++    if (BridgeOpen && type == 0x0806 && len >= 42 && f[21] == 1 && OtherConsole(f + 38))
++    {
++        // The ARP asking for the other console: answered with its stand-in address.
++        std::vector<uint8_t> r(f, f + 42);
++        memcpy(&r[0], f + 6, 6);
++        memcpy(&r[6], OtherMac, 6);
++        r[21] = 2;
++        memcpy(&r[22], OtherMac, 6);
++        memcpy(&r[28], f + 38, 4);
++        memcpy(&r[32], f + 22, 10); // (the asker's MAC and address)
++        PeerLane.in.push_back({ TestNowMs() + PeerLane.lag, std::move(r) });
++        return;
++    }
++    if (BridgeOpen && type == 0x0800 && len >= 34 && OtherConsole(f + 30))
++    {
++        sendto(Bridge, (const char*)f + 14, len - 14, 0, (const sockaddr*)&BridgePeer, sizeof(BridgePeer));
++        return;
++    }
++    Network.SendPacket((melonDS::u8*)f, len, 0);
++}
++
++// What goes to the other console: its IPv4 frames and the ARP asking for it.
++bool ToOtherConsole(const uint8_t* f, int len)
++{
++    if (len < 34) return false;
++    const int type = f[12] << 8 | f[13];
++    return (type == 0x0800 && OtherConsole(f + 30)) || (type == 0x0806 && len >= 42 && OtherConsole(f + 38));
++}
++
++// '>' when the console sends it, '<' when it gets it (after the delay), in seconds of this PC's clock
++// (the same for both programs, so their lines can be put side by side).
++void TestTrace(char dir, const uint8_t* f, int len)
++{
++    if (TraceLeft <= 0 || len < 34 || (f[12] << 8 | f[13]) != 0x0800) return;
++    const uint8_t* ip = f + 14;
++    const int ihl = (ip[0] & 15) * 4, total = std::min(ip[2] << 8 | ip[3], len - 14), proto = ip[9];
++    if (total < ihl + 8 || (proto != 17 && proto != 6)) return;
++    const uint8_t* l4 = ip + ihl;
++    const int sport = l4[0] << 8 | l4[1], dport = l4[2] << 8 | l4[3];
++    int hdr = 8;
++    if (proto == 6)
++    {
++        hdr = (l4[12] >> 4) * 4;
++        // (TCP: only the data to and from the GameSpy servers, master 28910 and buddies 29900)
++        if (total - ihl <= hdr || !(sport == 28910 || dport == 28910 || sport == 29900 || dport == 29900)) return;
++    }
++    else if (sport == 53 || dport == 53 || sport == 67 || dport == 67 || sport == 68 || dport == 68) return;
++    const int plen = total - ihl - hdr;
++    char hex[2 * 600 + 1] = ""; // (all of a GameSpy message, the start of a game frame)
++    for (int i = 0, k = 0; i < plen && i < (proto == 6 ? 600 : 40); i++) k += snprintf(hex + k, sizeof(hex) - k, "%02x", l4[hdr + i]);
++    TraceLeft--;
++    fprintf(stderr, "[wifi] TRACE %.3f %c %s %u.%u.%u.%u:%u %u.%u.%u.%u:%u %d %s\n", TestNowMs() / 1000, dir, proto == 6 ? "T" : "U",
++        ip[12], ip[13], ip[14], ip[15], sport, ip[16], ip[17], ip[18], ip[19], dport, plen, hex);
++}
++
++void TestQueue(const uint8_t* f, int len)
++{
++    TestTrace('>', f, len);
++    Lane& lane = ToOtherConsole(f, len) ? PeerLane : ServerLane;
++    if (lane.lag > 0) lane.out.push_back({ TestNowMs() + lane.lag, std::vector<uint8_t>(f, f + len) });
++    else TestSend(f, len);
++}
++
++int TestRecv(melonDS::u8* data)
++{
++    const double now = TestNowMs();
++    for (Lane* lane : { &PeerLane, &ServerLane })
++        while (!lane->out.empty() && lane->out.front().due <= now)
++        {
++            TestSend(lane->out.front().data.data(), (int)lane->out.front().data.size());
++            lane->out.pop_front();
++        }
++    melonDS::u8 buf[2048];
++    int n;
++    while ((n = Network.RecvPacket(buf, 0)) > 0) ServerLane.in.push_back({ now + ServerLane.lag, std::vector<uint8_t>(buf, buf + n) });
++    while (BridgeOpen && (n = (int)recvfrom(Bridge, (char*)buf + 14, sizeof(buf) - 14, 0, nullptr, nullptr)) > 0)
++    {
++        memcpy(buf, DsMac, 6);
++        memcpy(buf + 6, OtherMac, 6);
++        buf[12] = 0x08;
++        buf[13] = 0x00;
++        PeerLane.in.push_back({ now + PeerLane.lag, std::vector<uint8_t>(buf, buf + 14 + n) });
++    }
++    Lane* next = nullptr; // (the lane whose first frame is due first)
++    for (Lane* lane : { &PeerLane, &ServerLane })
++        if (!lane->in.empty() && lane->in.front().due <= now && (!next || lane->in.front().due < next->in.front().due)) next = lane;
++    if (!next) return 0;
++    const int len = (int)next->in.front().data.size();
++    memcpy(data, next->in.front().data.data(), len);
++    next->in.pop_front();
++    TestTrace('<', data, len);
++    return len;
++}
++
++void TestStart()
++{
++    const auto lagOf = [](const char* name, double otherwise) {
++        const char* v = getenv(name);
++        return v ? std::clamp(atof(v), 0.0, 5000.0) : otherwise;
++    };
++    const double lag = lagOf("SSR_WIFI_LAG", 0);
++    PeerLane.lag = lagOf("SSR_WIFI_LAG_PEER", lag);
++    ServerLane.lag = lagOf("SSR_WIFI_LAG_SERVER", lag);
++    if (const char* trace = getenv("SSR_WIFI_TRACE")) TraceLeft = std::max(0, atoi(trace));
++    unsigned port = 0, peer = 0;
++    const char* b = getenv("SSR_WIFI_BRIDGE");
++    if (b && sscanf(b, "%u:%u", &port, &peer) == 2 && port > 0 && port < 65536 && peer > 0 && peer < 65536)
++    {
++        Bridge = socket(AF_INET, SOCK_DGRAM, 0);
++        sockaddr_in me {};
++        me.sin_family = AF_INET;
++        me.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++        me.sin_port = htons((uint16_t)port);
++        BridgePeer = me;
++        BridgePeer.sin_port = htons((uint16_t)peer);
++#ifdef _WIN32
++        u_long nonBlocking = 1;
++        BridgeOpen = Bridge != INVALID_SOCKET && bind(Bridge, (const sockaddr*)&me, sizeof(me)) == 0 &&
++                     ioctlsocket(Bridge, FIONBIO, &nonBlocking) == 0;
++#else
++        BridgeOpen = Bridge >= 0 && bind(Bridge, (const sockaddr*)&me, sizeof(me)) == 0 && fcntl(Bridge, F_SETFL, O_NONBLOCK) == 0;
++#endif
++        if (!BridgeOpen) fprintf(stderr, "[wifi] TEST: no bridge on 127.0.0.1:%u\n", port);
++    }
++    TestOn = PeerLane.lag > 0 || ServerLane.lag > 0 || BridgeOpen || TraceLeft > 0 || getenv("SSR_WIFI_HOST");
++    if (TestOn)
++        fprintf(stderr, "[wifi] TEST: this console 10.64.0.%d, %.0f ms each way to the other console and %.0f to the rest, bridge %s (127.0.0.1:%u -> %u)\n",
++            OwnHost(), PeerLane.lag, ServerLane.lag, BridgeOpen ? "on" : "off", port, peer);
++}
+ #endif
+ }
+ 
+@@ -129,6 +341,14 @@ melonDS::Firmware MpWifi::MakeFirmware()
+     melonDS::Firmware::WifiAccessPoint& ap = fw.GetAccessPoints()[0];
+     ap.PrimaryDns = Dns;
+     ap.SecondaryDns = Dns;
++#ifdef SSR_WIFI
++    if (getenv("SSR_WIFI_HOST")) // (tests: another address than the other console of this PC, see TestSend)
++    {
++        ap.Address = { 10, 64, 0, (melonDS::u8)OwnHost() };
++        ap.Gateway = { 10, 64, 0, 1 };
++        ap.SubnetMask = 24;
++    }
++#endif
+     fw.UpdateChecksums();
+     const melonDS::MacAddress& mac = fw.GetHeader().MacAddr;
+     fprintf(stderr, "[wifi] %s firmware, MAC %02X:%02X:%02X:%02X:%02X:%02X\n", kept ? "the console's" : "a new", mac[0],
+@@ -176,6 +396,7 @@ void MpWifi::Start()
+     Network.SetDriver(std::make_unique<melonDS::Net_Slirp>([](const melonDS::u8* data, int len) { Network.RXEnqueue(data, len); }));
+     Network.RegisterInstance(0);
+     Started = true;
++    TestStart();
+ #endif
+ }
+ 
+@@ -185,7 +406,9 @@ namespace melonDS::Platform
+ int Net_SendPacket(u8* data, int len, void*)
+ {
+ #ifdef SSR_WIFI
+-    if (Started) Network.SendPacket(data, len, 0);
++    if (!Started) return 0;
++    if (!TestOn) Network.SendPacket(data, len, 0);
++    else TestQueue(data, len);
+ #else
+     (void)data;
+     (void)len;
+@@ -196,7 +419,7 @@ int Net_SendPacket(u8* data, int len, void*)
+ int Net_RecvPacket(u8* data, void*)
+ {
+ #ifdef SSR_WIFI
+-    return Started ? Network.RecvPacket(data, 0) : 0;
++    return !Started ? 0 : TestOn ? TestRecv(data) : Network.RecvPacket(data, 0);
+ #else
+     (void)data;
+     return 0;
