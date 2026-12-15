@@ -43,6 +43,15 @@ FORMATS = {
     "IRB": {"matrix": "a/0/0/9", "land": "a/0/0/8", "gen": 5},
 }
 GAMES = tuple(FORMATS)
+# A ROM hack's own maps, for the game its players' games say they are (games.py knows the hack by its
+# own code: its icons are its own): Pokemon Boundless Black 2's, Black 2's (it plays as Black 2).
+HACKS = {"IMW": "IRE"}
+
+
+def base_key(code: str) -> str:
+    """The pair whose maps a ROM's are (games.family_key, a hack's its game's)."""
+    key = games.family_key(code)
+    return HACKS.get(key, key)
 # Black 2 and White 2. A matrix: u16 whether it gives each cell's zone, u16 0, u16 width, u16 height,
 # each cell's map (u32, NO_MAP for none), then each cell's zone (u32). A map's file starts with its kind
 # (its layers of terrain: "GC" has a second, a bridge's over the ground, "NG" none) and from byte 8 the
@@ -154,7 +163,7 @@ def load(path) -> tuple[str, Terrain]:
     """The game code of the ROM at `path` and its outdoors."""
     with open(path, "rb") as f:
         code = _read(f, 0x0C, 4).decode("latin-1")
-        fmt = FORMATS.get(games.family_key(code))
+        fmt = FORMATS.get(base_key(code))
         if fmt is None:
             raise RomError("no terrain for this game (%s)" % code)
         files = rom_files(f)
@@ -288,7 +297,7 @@ class Library:
         if not game or games.family_key(game) not in GAMES:
             return None
         # (Its own ROM, or another of its pair's: HeartGold's maps are SoulSilver's.)
-        rom = self.roms.get(game) or next((p for c, p in self.roms.items() if games.same(c, game)), None)
+        rom = self.roms.get(game) or next((p for c, p in self.roms.items() if base_key(c) == games.family_key(game)), None)
         if rom is None:
             return None
         if game not in self.loaded:

@@ -1179,12 +1179,15 @@ onglet. Elle ne s'affiche pas quand la page de ce jeu est déjà ouverte.
   berceuse (le starter endormi). L'équipe mélangée n'est pas encore essayée en jeu : la sauvegarde
   de test n'a qu'un Pokémon.
 
-**Pas encore vérifié en jeu :**
-- les effets sur l'équipe : il faut un Pokémon, la sauvegarde de test n'en a pas encore ;
-- commandes inversées ;
-- les badges sur une partie qui en a déjà, et les objets des paliers supérieurs (Hyper Potion,
-  Hyper Ball, Rappel Max…) ajoutés au sac ;
-- le déclenchement d'une case événement en marchant dessus (couvert par les tests du serveur).
+**Vérifié en jeu le 15 décembre 2026**, sans fenêtre, sur la sauvegarde terminée (`test/rocs/platinum.sav`,
+dehors en (690, 800), carte 373) avec un relais de test :
+- les badges d'une partie qui en a déjà : le jeu en envoie 8 ;
+- les commandes inversées : DROITE fait aller le joueur à gauche (x de 690 à 685) ;
+- l'équipe mélangée : l'ordre des six Pokémon change ;
+- les objets du palier le plus haut, comptés dans la mémoire du jeu avant et après : Hyper Potion
+  3 → 6, Hyper Ball 622 → 632, Rappel Max 3 → 5, Guérison 7 → 9 ;
+- une case événement, course lancée, déclenchée en marchant dessus (« Case événement : écran noir
+  15 s », appliqué par le jeu). Sans course lancée, les cases ne font rien : c'est voulu.
 
 ## Ce qui est fait, ce qui reste
 
@@ -1416,15 +1419,12 @@ passe ni clé), pas celui de la course :
 
   Pour 60 images par seconde, il faut moins de 16,7 ms : aucun ne ralentit le jeu ici. La nuit
   coûte le plus : sur un PC deux fois plus lent, elle pourrait le faire ramer.
-- **Les baies tenues sous « Pharmacie fermée » sur Noir 2 / Blanc 2 : pas vues en combat.** Ces deux
-  jeux passent par `ItemEvent_AddItemCore` (overlay 167), pas par `HAND_ITEM_AddFactor` comme
-  Noir / Blanc ; le crochet est bien dans leurs tables (`IREO.txt`, `IRDO.txt`). Aucun combat n'a
-  pu commencer :
-  - `black2.sav` et `white2.sav` de `test/rocs` s'ouvrent dans l'immeuble de Game Freak à
-    Volucité. Le malus Téléport y est refusé (« not possible »), comme prévu : il ne marche que là
-    où l'on peut voler ;
-  - dans `black2-ligue.sav`, Kunz et Percila ne lancent pas de combat (déjà battus), Pieris non
-    plus d'après le 6 novembre ; l'escalier d'Anis n'a pas été trouvé.
+- **Les baies tenues sous « Pharmacie fermée » sur Noir 2 / Blanc 2 : vues en combat le 15 décembre
+  2026**, sans fenêtre, sur une ROM de la course Noir 2+ (même code que Noir 2) : Tomberro tient une
+  Baie Oran, la moitié de ses PV en moins, trois combats sauvages sur la Route 19. Le jeu écrit
+  « held item 155 ignored: the random event's closed pharmacy » à chaque combat ; Tomberro descend
+  à 11 / 26 PV et finit K.O. sans manger la baie (`ItemEvent_AddItemCore`, overlay 167). Le chemin
+  de Pavonnay à la Route 19 passe par le poste de garde (carte 438).
 - **Pour tester** : un faux joueur en Python doit faire `shutdown` avant `close`. Sinon son fil de
   lecture garde la connexion ouverte et répond aux pings : le relais le garde dans la salle, et
   son retour est refusé (« room full »). Le relais n'y est pour rien : dès que le script s'arrête,

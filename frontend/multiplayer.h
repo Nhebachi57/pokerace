@@ -93,11 +93,15 @@ public:
         if (fifth && Pair == "IRE")
         {
             // (And all of them, Unova's too, from a ROM made with the "Following Black & White 2" patch.)
-            const bool hgss = HaveSprites && Sprites.LoadFollowersBeside(romPath);
-            const bool patch = HaveSprites && Sprites.LoadPatchFollowersBeside(romPath);
-            HaveFollowers = OwnFollower = hgss || patch;
-            fprintf(stderr, "[pokerace] walking Pokemon: %s%s%s\n", hgss ? "HeartGold's or SoulSilver's" : "", hgss && patch ? " and " : "",
-                    patch ? "the Following patch's (all 649)" : hgss ? " (species 1 to 493)" : "none");
+            // (Boundless Black 2: its own, every species to the ninth generation, read from it.)
+            const bool hack = HaveSprites && Game.OwnSpecies && Sprites.LoadHackFollowers(romPath);
+            const bool hgss = HaveSprites && !hack && Sprites.LoadFollowersBeside(romPath);
+            const bool patch = HaveSprites && !hack && Sprites.LoadPatchFollowersBeside(romPath);
+            HaveFollowers = hack || hgss || patch;
+            // (The hack walks the player's own already: drawing ours too would make two.)
+            OwnFollower = HaveFollowers && !Game.OwnSpecies;
+            fprintf(stderr, "[pokerace] walking Pokemon: %s%s%s%s\n", hack ? "the hack's own (all species)" : "", hgss ? "HeartGold's or SoulSilver's" : "",
+                    hgss && patch ? " and " : "", patch ? "the Following patch's (all 649)" : hgss ? " (species 1 to 493)" : hack ? "" : "none");
         }
         // (The Pokemon invasion's, a first set read now: the malus is offered only if they can be.
         // The fifth generation has no table here: its battle sprites are in a/0/0/4 in its four games.)
@@ -1538,7 +1542,7 @@ private:
     std::map<int, Smooth> Shown;
     std::map<int, std::deque<Smooth>> Trails; // each player's way, newest first, for their walking Pokemon (Behind)
     bool HaveFollowers = false;               // the walking Pokemon's sprites read (HeartGold, SoulSilver)
-    bool OwnFollower = false;                 // and the player's own drawn too (Black 2, White 2: the game has none)
+    bool OwnFollower = false;                 // and the player's own drawn too (Black 2, White 2: the game has none; the hack has)
     static constexpr int OwnId = -1;          // its way in Trails (the others' ids start at 1)
     Smooth Own;                               // where it was last drawn, for its steps
     int DepthTrust = 0, DepthLogs = 0;        // MakeHider: frames the world's depth is trusted for still; its lines in the log

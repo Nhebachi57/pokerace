@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Event tiles and the region map on Black 2+ with only its ROM:** a relay given only the race ROM now knows
+  Unova's ground (event tiles where one can walk) and draws the Town Map, as it does with Black 2's ROM.
+- **Icons of every Pokémon on the pages, Black 2+:** the team, the gifts and the eggs of the sixth to ninth
+  generations now show their icon on the player's and organiser's pages, drawn from the race ROM like the others.
+
+- **Walking Pokémon on Black 2+:** the other players' first Pokémon now walk behind them with the hack's own
+  sprites, every species up to the ninth generation and their forms (shiny ones too), and your own is no longer
+  drawn twice (the hack already shows it).
+
 - **Host your own PokeRace:** `python pokerace/host.py` starts the relay with a password and an
   organiser's key made at the first run (kept in `pokerace/hote.cfg`, never committed), and
   `python pokerace/host.py amis --game IRE` makes your friends' download with the same password.

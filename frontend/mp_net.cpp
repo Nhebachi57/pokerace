@@ -386,7 +386,7 @@ void MpLink::Handle(const std::string& line)
         e.type = get("type", 0, 16, 0);
         e.every = get("every", 1, 8192, 0);
         e.leaders = get("leaders", 0, 1, 0);
-        e.species = get("species", 1, 649, 0);
+        e.species = get("species", 1, 1025, 0); // (national: a Black 2 hack's eggs and legends go to Pecharunt)
         e.level = get("level", 1, 100, 0);
         e.mode = str["mode"].substr(0, 8);
         e.weather = str["weather"].substr(0, 8);

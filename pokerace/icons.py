@@ -15,7 +15,8 @@ from ndsrom import blz_decompress, NITROCODE  # noqa: E402  (the main program is
 
 SIZE = 32     # an icon's width and height, in pixels
 COLUMNS = 32  # icons in a row of the picture
-ARCHIVES = {"CPU": "poketool/icongra/pl_poke_icon.narc", "IPK": "a/0/2/0", "IRB": "a/0/0/7", "IRE": "a/0/0/7"}
+ARCHIVES = {"CPU": "poketool/icongra/pl_poke_icon.narc", "IPK": "a/0/2/0", "IRB": "a/0/0/7", "IRE": "a/0/0/7",
+            "IMW": "a/0/0/7"}  # (Pokemon Boundless Black 2: every species to the ninth generation)
 # Where each icon's palette is said, found in the main program by its first entries: species 0,
 # Bulbasaur to Venusaur, Charmander to Charizard, Squirtle, Wartortle, Blastoise, Caterpie,
 # Metapod. Gen 4: a byte per icon; Gen 5: a byte per species, the male's palette in its low half.
@@ -44,6 +45,23 @@ def palettes(main: bytes, count: int, fifth: bool) -> list[int]:
     return [b & 0xF for b in table] if fifth else list(table)
 
 
+# Boundless Black 2's species from 710 on: a halfword each, the national number in its low 14 bits
+# and the icon's palette in its top 2, found by its first nationals (Froakie's and Fennekin's lines).
+# Their icons follow Black 2's own in the archive, in the same order (the hack's icon function, at
+# 0x021FD0C0 in its 1.0.8: (species - 710 + 755) * 2).
+HACK_FIRST, HACK_COUNT, HACK_ICONS = (656, 657, 658, 661, 662, 663), 376, 1510
+NATIONAL_MAX = 1025  # (the hack's picture is numbered nationally, as its game tells the relay)
+
+
+def hack_species(main: bytes) -> dict[int, tuple[int, int]]:
+    """Each national species after Genesect: (its icon's member in the archive, its palette)."""
+    for at in range(0, len(main) - 2 * HACK_COUNT + 1, 2):
+        if all(struct.unpack_from("<H", main, at + 2 * i)[0] & 0x3FFF == n for i, n in enumerate(HACK_FIRST)):
+            table = struct.unpack_from("<%dH" % HACK_COUNT, main, at)
+            return {v & 0x3FFF: (HACK_ICONS + 2 * i, v >> 14) for i, v in enumerate(table)}
+    raise terrain.RomError("the hack's species table is not where it should be")
+
+
 def icon(ncgr: bytes, colours: list, pal: int) -> list[list[tuple]]:
     """An icon's first frame: 16 tiles of 8 by 8 four-bit pixels, row by row (the sprite's 1D
     layout), colour 0 see-through."""
@@ -61,7 +79,7 @@ def icon(ncgr: bytes, colours: list, pal: int) -> list[list[tuple]]:
 
 def render(path, key: str) -> bytes:
     """The picture of every species' icon of one game, as a PNG."""
-    fifth = key in ("IRB", "IRE")
+    fifth = key in ("IRB", "IRE", "IMW")
     with open(path, "rb") as f:
         files = terrain.rom_files(f)
         if ARCHIVES[key] not in files:
@@ -72,15 +90,19 @@ def render(path, key: str) -> bytes:
         step = 2 if fifth else 1  # (Gen 5: the male's icon, then the female's when she has her own)
         count = (len(members) - first) // step
         colours = townmap.palette(read(0))
-        pals = palettes(main_program(f), count, fifth)
-        rows = -(-count // COLUMNS)
+        main = main_program(f)
+        pals = palettes(main, min(count, 650) if key == "IMW" else count, fifth)
+        # (Cell n, species n's icon; the hack's cell n is the national n, its icon and palette its own.)
+        cells = [(n, first + step * n, pals[n]) for n in range(len(pals))]
+        if key == "IMW":
+            cells += [(n, *hack) for n, hack in sorted(hack_species(main).items()) if n <= NATIONAL_MAX]
+        rows = max(cell for cell, _, _ in cells) // COLUMNS + 1
         sheet = [[(0, 0, 0, 0)] * (COLUMNS * SIZE) for _ in range(rows * SIZE)]
-        for species in range(count):
-            ncgr = read(first + step * species)
-            if ncgr[:4] != b"RGCN":
+        for cell, member, pal in cells:
+            if member >= len(members) or (ncgr := read(member))[:4] != b"RGCN":
                 continue
-            top, left = species // COLUMNS * SIZE, species % COLUMNS * SIZE
-            for y, row in enumerate(icon(ncgr, colours, pals[species])):
+            top, left = cell // COLUMNS * SIZE, cell % COLUMNS * SIZE
+            for y, row in enumerate(icon(ncgr, colours, pal)):
                 sheet[top + y][left:left + SIZE] = row
     return townmap.png(sheet, (0, 0, COLUMNS * SIZE, rows * SIZE), 1)
 

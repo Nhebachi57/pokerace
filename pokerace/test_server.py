@@ -864,5 +864,16 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
         w.close()
 
 
+    async def test_pokemon_icons_are_served(self):
+        # (The teams' icons, web/race.js: maps/<GAME>.icons.png, drawn by icons.draw.)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(relay, "OFFICIAL_DIR", Path(d)):
+            (Path(d) / "IRE.icons.png").write_bytes(b"\x89PNG")
+            reader, writer = await asyncio.open_connection("127.0.0.1", self.web_port)
+            writer.write(b"GET /maps/IRE.icons.png HTTP/1.1\r\nHost: x\r\n\r\n")
+            response = await asyncio.wait_for(reader.read(), 2)
+            writer.close()
+        self.assertIn(b"200 OK", response.split(b"\r\n", 1)[0])
+        self.assertTrue(response.endswith(b"\x89PNG"))
+
 if __name__ == "__main__":
     unittest.main()

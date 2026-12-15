@@ -31,33 +31,31 @@ Il faut un deuxième PC, des amis ou une partie que Claude n'a pas.
       dans une vraie course, à l'écran.
 - [ ] Donner à chacun sa ROM de la prochaine course, sur Noir 2+ (Pokémon Boundless Black 2) :
       24 ROM dans `ROM course Noir 2+/` (« Noir 2+ random 1 » à 24), faites le 2 décembre avec le
-      randomiseur de la course v1.1.0, plus la sauvegarde de départ `black2plus.sav`. Tout le monde
+      randomiseur de la course v1.1.0 et refaites le 10 décembre (mêmes graines, mêmes sauvages,
+      dresseurs et starters ; en plus l'IA maximale des dresseurs, le texte le plus rapide, et
+      Tunnel et Flash gardés parmi les CT ; plus de copie des anciennes), plus la
+      sauvegarde de départ `black2plus.sav`. Tout le monde
       joue Noir 2+. Le guide décrit ses règles (2 décembre).
 - [ ] La machine à CT dans une vraie course (25 novembre) : la CT choisie sur la page Joueur,
       vue dans la poche CT du sac. Sans fenêtre, les 7 jeux envoient leurs CT (une ROM v3 aussi) et
-      reçoivent la CT (« effect item: done ») ; pas encore vue dans le sac à l'écran.
+      reçoivent la CT (« effect item: done ») ; vue dans la poche CT & CS du sac sur Noir 2+ le 15
+      décembre (CT28 Tunnel), sans fenêtre.
 - [ ] Le niveau 50 forcé au Club Wi-Fi (25 novembre) dans un vrai duel Noir 2 / Blanc 2 : choisir
       « Free » et voir les Pokémon au niveau 50 (Noir / Blanc aussi, même crochet). Si non,
       `game.log` dit « [pokerace] club: ».
 
 - [ ] Sur Noir 2+ en vraie course (3 décembre) : la Méga-Gemme au choix à chaque badge, vue dans la
       poche Objets du sac, et un œuf ou un légendaire de la 6e à la 9e génération reçu au bon
-      Pokémon (le jeu convertit le numéro national). Couverts par les tests du relais seulement.
+      Pokémon (le jeu convertit le numéro national). Vus sans fenêtre le 15 décembre sur une ROM de
+      la course : la Florizarrite dans la poche Objets, un œuf de la roue forcé en Poussacha qui
+      éclot après ses pas (niveau 6, son sprite de la 9e génération dans l'équipe).
 
 ## Ce que Claude peut essayer sans fenêtre
 
 Avec les sauvegardes terminées de `test/rocs`.
 
-- [ ] « Pharmacie fermée » (`nohealitems`) sur Noir 2 / Blanc 2 : les baies de soin tenues pas
-      mangées. Essayé sur SoulSilver, Platine et Blanc. Sur Noir 2, le crochet est posé
-      (`ItemEvent_AddItemCore`) mais aucun combat n'a pu commencer le 13 novembre (voir
-      `docs/multiplayer.md`) : il faut d'abord un état devant des herbes, ou devant Anis à la Ligue.
-- [ ] Jamais vérifiés en jeu sur Platine :
-  - les commandes inversées ;
-  - l'équipe mélangée ;
-  - les badges sur une partie qui en a déjà ;
-  - les objets des paliers supérieurs (Hyper Potion, Hyper Ball, Rappel Max) ajoutés au sac ;
-  - une case événement déclenchée en marchant dessus (couverte par les tests du serveur).
+Rien pour l'instant : « Pharmacie fermée » sur Noir 2+ et les essais de Platine sont faits (15 décembre,
+`docs/multiplayer.md`).
 
 ## Dans le code
 

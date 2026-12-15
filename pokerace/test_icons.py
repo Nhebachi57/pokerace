@@ -42,6 +42,15 @@ class IconsTest(unittest.TestCase):
         with self.assertRaises(terrain.RomError):
             icons.palettes(b"no table here", 12, False)
 
+    def test_the_hacks_later_species_are_found_with_their_icon_and_palette(self):
+        later = list(icons.HACK_FIRST) + [1007] + [0] * (icons.HACK_COUNT - len(icons.HACK_FIRST) - 1)
+        main = b"xy" + struct.pack("<%dH" % icons.HACK_COUNT, *(n | (2 << 14 if n == 1007 else 0) for n in later))
+        found = icons.hack_species(main)
+        self.assertEqual(found[656], (icons.HACK_ICONS, 0))         # (the hack's 710th: the first after Black 2's)
+        self.assertEqual(found[1007], (icons.HACK_ICONS + 12, 2))   # (its 716th, palette 2)
+        with self.assertRaises(terrain.RomError):
+            icons.hack_species(b"no table here" * 100)
+
     def test_a_picture_with_see_through_colours_is_an_rgba_png(self):
         data = townmap.png([[(1, 2, 3, 0), (4, 5, 6, 255)]], (0, 0, 2, 1), 1)
         self.assertEqual(data[25], 6)  # (IHDR's colour type)

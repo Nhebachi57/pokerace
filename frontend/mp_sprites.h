@@ -173,6 +173,38 @@ public:
         return true;
     }
 
+    // Boundless Black 2 (IMWE) walks its own Pokemon behind the player, every species to the ninth
+    // generation and many forms, in the trainers' archive (a/0/4/8) from file 975 on: two files a
+    // sprite, its colours then its shiny ones. Which sprite a species (the hack's numbers) and form
+    // has, its arm9 works out (0x020AEEC4 in v1.0.8) from three tables it copies to 0x0220EA3C on:
+    // the species that have one (a bit each, 32 a word), the sprites before each word's species,
+    // and the 201 forms that have their own (species << 5 | form, sorted). Found by its first forms,
+    // Alolan Rattata's and Raticate's, and checked against each other. False when there are none.
+    bool LoadHackFollowers(const std::string& romPath)
+    {
+        std::vector<uint8_t> head, arm9;
+        FILE* f = fopen(romPath.c_str(), "rb");
+        if (!f) return false;
+        const bool read = Read(f, 0, 0x200, head) && U32(head, 0x2C) < (4u << 20) && Read(f, U32(head, 0x20), U32(head, 0x2C), arm9);
+        fclose(f);
+        if (!read) return false;
+        std::vector<uint8_t> unpacked = Unpack(arm9);
+        if (!unpacked.empty()) arm9 = std::move(unpacked); // (a randomizer may have written it unpacked: the race's ROMs)
+        static const uint8_t rattata[] = { 0x61, 0x02, 0x81, 0x02 }; // (19 << 5 | 1, 20 << 5 | 1)
+        const size_t forms = (size_t)(std::search(arm9.begin(), arm9.end(), std::begin(rattata), std::end(rattata)) - arm9.begin());
+        const size_t bits = forms + HackForms * 2, before = forms - 0x522 + 0x0C;
+        if (forms < 0x522 || bits + HackWords * 4 > arm9.size()) return false;
+        for (int i = 0; i < HackForms; i++)
+            HackFormKeys[i] = U16(arm9, forms + i * 2);
+        for (int i = 0; i < HackWords; i++)
+        {
+            HackBits[i] = U32(arm9, bits + i * 4);
+            HackBefore[i] = U16(arm9, before + i * 2);
+            if (i ? HackBefore[i] != HackBefore[i - 1] + Popcount(HackBits[i - 1]) : HackBefore[0] != 0) return false;
+        }
+        return std::is_sorted(std::begin(HackFormKeys), std::end(HackFormKeys)) && RomFile(romPath, "a/0/4/8", HackNarc);
+    }
+
     // The files called `name` (ending so: ".nds" for the ROMs) in `romPath`'s folder and in its
     // "followers" folder (out of the game list's sight: launcher.h reads roms/ alone). (File names
     // are UTF-8 in the C library: CMakeLists.txt.)
@@ -219,7 +251,10 @@ public:
             // (HeartGold's first, with their shiny colours; the patch's for Unova's, or all without it.)
             const int member = FollowNarc.empty() ? -1 : FollowerMember(species, form, female);
             const PatchMon* mon = PatchFor(species, form, female);
-            if (!(member >= 0 && NarcMember(FollowNarc, (size_t)member, file) && Tex0(file, 0, file.size(), t) &&
+            const int hack = HackNarc.empty() ? -1 : HackFollower(HackSpecies(species), form);
+            if (!(hack >= 0 && NarcMember(HackNarc, (size_t)(HackFirstFile + hack * 2 + (lead >> 11 & 1)), file) &&
+                  Tex0(file, 0, file.size(), t) && DecodePatchFollower(t, f)) &&
+                !(member >= 0 && NarcMember(FollowNarc, (size_t)member, file) && Tex0(file, 0, file.size(), t) &&
                   DecodeFollower(t, lead >> 11 & 1, f)) &&
                 !(mon && PatchFiles.count(mon->file) && Tex0(PatchFiles[mon->file], 0, PatchFiles[mon->file].size(), t) &&
                   DecodePatchFollower(t, f)))
@@ -307,6 +342,25 @@ private:
     std::map<uint16_t, std::vector<uint8_t>> PatchFiles; // the texture files of its a/0/4/8 the table names
     std::vector<PatchMon> PatchMons;  // its species table, the ids made texture files
 
+    // Boundless Black 2's (LoadHackFollowers).
+    static constexpr int HackForms = 201, HackWords = 34, HackFirstFile = 975; // (species 0 to 1087)
+    uint16_t HackFormKeys[HackForms] = {}, HackBefore[HackWords] = {};
+    uint32_t HackBits[HackWords] = {};
+    std::vector<uint8_t> HackNarc;
+    static int Popcount(uint32_t v) { int n = 0; for (; v; v &= v - 1) n++; return n; }
+    // Its sprite's number (-1: none), as the hack's arm9 counts them: the species before it that
+    // have one, and the forms before it that have theirs.
+    int HackFollower(int species, int form) const
+    {
+        if (species <= 0 || species >= HackWords * 32 || form < 0 || form > 31) return -1;
+        const uint32_t word = HackBits[species >> 5];
+        const int own = word >> (species & 31) & 1, key = species << 5 | form;
+        const int base = HackBefore[species >> 5] + Popcount(word & ((1u << (species & 31)) - 1));
+        const int formsBefore = (int)(std::lower_bound(std::begin(HackFormKeys), std::end(HackFormKeys), key) - std::begin(HackFormKeys));
+        if (form == 0) return own ? base + formsBefore : -1;
+        return formsBefore < HackForms && HackFormKeys[formsBefore] == key ? own + base + formsBefore : -1;
+    }
+
     // The species table in the patch's overlays (the last ones first: the patch's own is last).
     static bool PatchTable(const std::string& romPath, const std::map<uint16_t, uint16_t>& files, std::vector<PatchMon>& out)
     {
@@ -382,21 +436,27 @@ private:
         return best;
     }
     // The patch's sprite as HeartGold's 8 frames: 8 of its own (up, down, left, right) or 6 (up,
-    // down, left), right then being left turned round. One palette: no shiny colours.
+    // down, left), right then being left turned round, or Boundless Black 2's 12. One palette: no
+    // shiny colours (the hack's are in a file of their own).
     static bool DecodePatchFollower(const std::vector<uint8_t>& t, Follow& out)
     {
         const std::vector<Entry> textures = Dict(t, U16(t, 0x0E)), palettes = Dict(t, U32(t, 0x34));
         uint32_t colours[16];
         const int count = (int)textures.size();
-        if ((count != 6 && count != FollowFrames) || palettes.empty() || !Palette(t, palettes[0], colours)) return false;
+        if ((count != 6 && count != FollowFrames && count != 12) || palettes.empty() || !Palette(t, palettes[0], colours)) return false;
         out = Follow();
         for (const Entry& e : textures)
         {
             const size_t dot = e.name.rfind('.');
-            const int frame = dot == std::string::npos ? -1 : atoi(e.name.c_str() + dot + 1);
+            int frame = dot == std::string::npos ? -1 : atoi(e.name.c_str() + dot + 1);
             const uint32_t params = U32(t, e.data);
             const size_t at = U32(t, 0x14) + ((size_t)(params & 0xFFFF) << 3);
             const int w = 8 << ((params >> 20) & 7), h = 8 << ((params >> 23) & 7), format = (params >> 26) & 7;
+            if (count == 12 && frame >= 0 && frame < 12) // (Boundless Black 2's largest: three steps a direction, two kept)
+            {
+                if (frame % 3 == 2) continue;
+                frame = frame / 3 * 2 + frame % 3;
+            }
             if (frame < 0 || frame >= count || w != h || (w != 32 && w != 64) || format != 3 || (out.size && w != out.size) ||
                 at + (size_t)w * w / 2 > t.size())
                 return false;

@@ -140,6 +140,22 @@ class TerrainTest(unittest.TestCase):
             else:
                 self.assertEqual(sum(terrain.load(path)[1].walkable), walkable)
 
+    def test_a_hacks_rom_gives_its_games_maps(self):
+        # (Boundless Black 2, IMWE: its players' games say Black 2, IREO.)
+        self.assertEqual(terrain.base_key("IMWE"), "IRE")
+        self.assertEqual(terrain.base_key("IPGE"), "IPK")
+        lib = terrain.Library(log=lambda text: None)
+        lib.roms["IMWE"] = Path("hack.nds")
+        loaded = []
+        real = terrain.load
+        terrain.load = lambda path: (loaded.append(path), ("IMWE", "land"))[1]
+        try:
+            self.assertEqual(lib.get("IREO"), "land")
+            self.assertIsNone(lib.get("CPUE"))
+        finally:
+            terrain.load = real
+        self.assertEqual(loaded, [Path("hack.nds")])
+
     def test_the_shortest_walk_goes_round_the_wall(self):
         _, land = terrain.load(self.path)
         d = land.distances(5, 5, 200)

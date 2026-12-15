@@ -87,6 +87,11 @@ public:
     // the party full); true once it is done, ok if the Pokemon is in the party.
     bool Give(int species, int level, bool& ok)
     {
+        if (State == Idle && species <= 0) // (none the game knows: said done, not given)
+        {
+            ok = false;
+            return true;
+        }
         if (State == Idle)
         {
             Species = species;

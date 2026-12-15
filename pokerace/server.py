@@ -181,7 +181,7 @@ def draw_town_maps(roms: terrain.Library, directory: Path = OFFICIAL_DIR) -> lis
     """Each of the organiser's ROMs' Town Map, kept as <GAME>.rom.png beside their own images."""
     done = []
     for code, rom in sorted(roms.roms.items()):
-        key = games.family_key(code)  # (one map for a pair: HeartGold's is SoulSilver's)
+        key = terrain.base_key(code)  # (one map for a pair: HeartGold's is SoulSilver's; a hack's, its game's)
         if key not in townmap.GAMES or key in done:
             continue
         try:
@@ -2724,7 +2724,7 @@ class RelayServer:
                 else:
                     status, answer = ("200 OK", {"ok": True, "log": room.log}) if room else ("404 Not Found", {"ok": False, "error": "no such room"})
                 body, kind = json.dumps(answer).encode(), "application/json"
-            elif re.fullmatch(r"/maps/[A-Z0-9]{3}(\.rom)?\.(png|jpg|webp)", path) and (OFFICIAL_DIR / path[6:]).is_file():
+            elif re.fullmatch(r"/maps/[A-Z0-9]{3}(\.rom|\.icons)?\.(png|jpg|webp)", path) and (OFFICIAL_DIR / path[6:]).is_file():
                 body, kind, status = (OFFICIAL_DIR / path[6:]).read_bytes(), IMAGE_TYPES[path.rsplit(".", 1)[1]][1], "200 OK"
             elif path in ("/", "/index.html"):
                 # (No spectators' page: the organiser goes to theirs, unless they play too, everyone

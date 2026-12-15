@@ -213,7 +213,7 @@ function duelStake(d) { const s = d.stake || ""; return s.charAt(0).toUpperCase(
 // 32 to a row): each game's picture, once it has loaded (none: no icons, the names alone).
 const ICON_PAIRS = { IPG: "IPK", IRA: "IRB", IRD: "IRE" }; // (games.VERSIONS: a pair's one picture)
 const iconSheets = {};
-for (const k of ["CPU", "IPK", "IRB", "IRE"]) {
+for (const k of ["CPU", "IPK", "IRB", "IRE", "IMW"]) {
   const img = new Image();
   img.onload = () => { iconSheets[k] = true; };
   img.src = "/maps/" + k + ".icons.png";
@@ -221,8 +221,9 @@ for (const k of ["CPU", "IPK", "IRB", "IRE"]) {
 function monIcon(s, game) {
   const own = game ? ICON_PAIRS[game.slice(0, 3)] || game.slice(0, 3) : null;
   // (Platinum's and HeartGold's pictures stop at n° 493: Unova's Pokemon come from Black's or Black 2's;
-  // after n° 649, a Black 2 hack's, none: the name alone.)
-  const k = s <= 649 && [own, "IRE", "IRB", "CPU", "IPK"].find(k => iconSheets[k] && (s <= 493 || k === "IRB" || k === "IRE"));
+  // Boundless Black 2's, IMW, has them all, the only one after n° 649: else the name alone.)
+  const k = [own, "IRE", "IRB", "IMW", "CPU", "IPK"].find(k => iconSheets[k]
+    && (k === "IMW" || s <= 493 || (s <= 649 && (k === "IRB" || k === "IRE"))));
   if (!k || !s) return null;
   const icon = Object.assign(document.createElement("span"), { className: "mon-icon" });
   icon.style.backgroundImage = "url(/maps/" + k + ".icons.png)";

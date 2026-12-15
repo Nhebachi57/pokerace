@@ -191,7 +191,7 @@ def zones(path) -> dict:
     to its hit end, in the PNG's pixels. {} for the other games, whose maps go by CALIBRATIONS alone."""
     with open(path, "rb") as f:
         code = terrain._read(f, 0x0C, 4).decode("latin-1")
-        key = terrain.games.family_key(code)
+        key = terrain.base_key(code)
         if key not in DIAGRAMS:
             return {}
         places = DIAGRAMS[key][1]
@@ -209,10 +209,11 @@ def render(path) -> bytes:
     with open(path, "rb") as f:
         code = terrain._read(f, 0x0C, 4).decode("latin-1")
         files = terrain.rom_files(f)
-        if terrain.games.family_key(code) == "IPK":
+        key = terrain.base_key(code)  # (a hack's: its game's)
+        if key == "IPK":
             return render_hgss(f, files)
-        if terrain.games.family_key(code) in DIAGRAMS:
-            return render_bw2(f, files, DIAGRAMS[terrain.games.family_key(code)][0])
+        if key in DIAGRAMS:
+            return render_bw2(f, files, DIAGRAMS[key][0])
         if ARCHIVE not in files:
             raise terrain.RomError("no Town Map in this ROM")
         members = terrain.narc_members(f, files[ARCHIVE][0])
